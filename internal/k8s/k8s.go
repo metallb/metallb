@@ -139,6 +139,19 @@ type Config struct {
 // The client uses processName to identify itself to the cluster
 // (e.g. when logging events).
 func New(cfg *Config) (*Client, error) {
+	configStateName := "controller"
+	configStateLabels := map[string]string{
+		"metallb.io/component-type": "controller",
+	}
+
+	if cfg.ProcessName == "metallb-speaker" {
+		configStateName = "speaker-" + cfg.NodeName
+		configStateLabels = map[string]string{
+			"metallb.io/component-type": "speaker",
+			"metallb.io/node-name":      cfg.NodeName,
+		}
+	}
+
 	namespaceSelector := cache.ByObject{
 		Field: fields.ParseSelectorOrDie(fmt.Sprintf("metadata.namespace=%s", cfg.Namespace)),
 	}
@@ -154,6 +167,14 @@ func New(cfg *Config) (*Client, error) {
 		&metallbv1beta1.ServiceBGPStatus{}: namespaceSelector,
 		&corev1.Secret{}:                   namespaceSelector,
 		&corev1.ConfigMap{}:                namespaceSelector,
+		// Each component reads only its own ConfigurationState, while all the
+		// speakers write theirs: don't receive the updates of the others.
+		&metallbv1beta1.ConfigurationState{}: {
+			Field: fields.SelectorFromSet(fields.Set{
+				"metadata.namespace": cfg.Namespace,
+				"metadata.name":      configStateName,
+			}),
+		},
 	}
 
 	metricsOpts := metricsserver.Options{
@@ -204,19 +225,6 @@ func New(cfg *Config) (*Client, error) {
 	if err != nil {
 		level.Error(cfg.Logger).Log("op", "startup", "error", err, "msg", "unable to get own pod for owner references")
 		return nil, err
-	}
-
-	configStateName := "controller"
-	configStateLabels := map[string]string{
-		"metallb.io/component-type": "controller",
-	}
-
-	if cfg.ProcessName == "metallb-speaker" {
-		configStateName = "speaker-" + cfg.NodeName
-		configStateLabels = map[string]string{
-			"metallb.io/component-type": "speaker",
-			"metallb.io/node-name":      cfg.NodeName,
-		}
 	}
 
 	if cfg.ConfigChanged != nil {
