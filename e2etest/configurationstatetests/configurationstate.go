@@ -787,7 +787,7 @@ func allStatesExist(allNodes *corev1.NodeList) error {
 			}
 		}
 		if !found {
-			return fmt.Errorf("ConfigurationState %q (component=%s) missing SSA field owner %q in status managed fields", item.Name, componentType, wantManager)
+			return fmt.Errorf("ConfigurationState %q (component=%s) missing field manager %q in status managed fields", item.Name, componentType, wantManager)
 		}
 	}
 
