@@ -37,8 +37,10 @@ runnable examples above skip them. The `--skip` values in the table do not inclu
 `metrics`, except for `frr-k8s-external`, which already includes it, so on
 a cluster without Prometheus add it to the value. To run the metrics
 specs, create the cluster with `inv dev-env --with-prometheus` and leave
-`metrics` out of the value; for `frr-k8s-external`, drop it from the
-value instead.
+`metrics` out of the value. For `frr-k8s-external`, keep `metrics` in
+the value instead: Prometheus scraping for the external frr-k8s
+backend is not set up in either deployment, so the metrics specs
+are not supported for that backend.
 
 Run only BGP test suite:
 
