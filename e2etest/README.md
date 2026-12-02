@@ -17,7 +17,7 @@ Running the E2E tests against the development cluster requires mandatory field `
 to match the backend bgp the dev-env was created with.
 
 ```
-inv e2etest --bgp-mode frr-k8s
+inv e2etest --bgp-mode frr-k8s --skip "none|periodic-gratuitous-arp|IPV6|DUALSTACK|FRR-MODE"
 ```
 
 Running without `--focus` or `--skip` fails instead of running the whole suite: most tests only
@@ -29,7 +29,8 @@ inv e2etest --bgp-mode frr --skip "none|periodic-gratuitous-arp|IPV6|DUALSTACK|F
 ```
 
 The skip values live in `test-skips.yaml` in this directory, which is also what CI uses to build
-`--skip` for its e2e matrix, so the table and CI stay in sync. With a helm deployment, drop
+`--skip` for its e2e matrix job, so the table and that job stay in sync. The e2e-use-operator job
+still uses its own hardcoded `--skip` value. With a helm deployment, drop
 `periodic-gratuitous-arp` from the value.
 
 Run only BGP test suite:
