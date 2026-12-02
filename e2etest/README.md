@@ -47,7 +47,7 @@ inv e2etest --bgp-mode frr-k8s --focus L2
 Run with additional ginkgo parameters for example:
 
 ```
-inv e2etest --bgp-mode frr-k8s --ginkgo-params="--until-it-fails -v"
+inv e2etest --bgp-mode frr-k8s --skip "none|periodic-gratuitous-arp|IPV6|DUALSTACK|FRR-MODE" --ginkgo-params="--until-it-fails -v"
 ```
 
 The test suite will run the appropriate tests against the cluster.
