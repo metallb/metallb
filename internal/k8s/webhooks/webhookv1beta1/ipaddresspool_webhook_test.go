@@ -8,6 +8,7 @@ import (
 	"github.com/go-kit/log"
 	"github.com/google/go-cmp/cmp"
 	"go.universe.tf/metallb/api/v1beta1"
+	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -30,16 +31,41 @@ func TestValidateIPAddressPool(t *testing.T) {
 		}, nil
 	}
 
+	toRestoreBGPAdvs := getExistingBGPAdvs
+	bgpAdvs := &v1beta1.BGPAdvertisementList{
+		Items: []v1beta1.BGPAdvertisement{
+			{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-bgpadv",
+					Namespace: MetalLBTestNameSpace,
+				},
+			},
+		},
+	}
+	getExistingBGPAdvs = func() (*v1beta1.BGPAdvertisementList, error) {
+		return bgpAdvs, nil
+	}
+
+	toRestoreNodes := getExistingNodes
+	nodes := &v1.NodeList{}
+	getExistingNodes = func() (*v1.NodeList, error) {
+		return nodes, nil
+	}
+
 	defer func() {
 		getExistingIPAddressPools = toRestoreIPAddressPools
+		getExistingBGPAdvs = toRestoreBGPAdvs
+		getExistingNodes = toRestoreNodes
 	}()
 
 	tests := []struct {
-		desc          string
-		ipAddressPool *v1beta1.IPAddressPool
-		isNew         bool
-		failValidate  bool
-		expected      *v1beta1.IPAddressPoolList
+		desc            string
+		ipAddressPool   *v1beta1.IPAddressPool
+		isNew           bool
+		failValidate    bool
+		expected        *v1beta1.IPAddressPoolList
+		expectedBGPAdvs *v1beta1.BGPAdvertisementList
+		expectedNodes   *v1.NodeList
 	}{
 		{
 			desc: "Second IPAddressPool",
@@ -66,6 +92,8 @@ func TestValidateIPAddressPool(t *testing.T) {
 					},
 				},
 			},
+			expectedBGPAdvs: bgpAdvs,
+			expectedNodes:   nodes,
 		},
 		{
 			desc: "Same IPAddressPool, update",
@@ -86,6 +114,8 @@ func TestValidateIPAddressPool(t *testing.T) {
 					},
 				},
 			},
+			expectedBGPAdvs: bgpAdvs,
+			expectedNodes:   nodes,
 		},
 		{
 			desc: "Validation fails",
@@ -106,7 +136,9 @@ func TestValidateIPAddressPool(t *testing.T) {
 					},
 				},
 			},
-			failValidate: true,
+			failValidate:    true,
+			expectedBGPAdvs: bgpAdvs,
+			expectedNodes:   nodes,
 		},
 		{
 			desc: "Validation must fail if created in different namespace",
@@ -138,6 +170,12 @@ func TestValidateIPAddressPool(t *testing.T) {
 		}
 		if !cmp.Equal(test.expected, mock.ipAddressPools) {
 			t.Fatalf("test %s failed, %s", test.desc, cmp.Diff(test.expected, mock.ipAddressPools))
+		}
+		if !cmp.Equal(test.expectedBGPAdvs, mock.bgpAdvs) {
+			t.Fatalf("test %s failed, %s", test.desc, cmp.Diff(test.expectedBGPAdvs, mock.bgpAdvs))
+		}
+		if !cmp.Equal(test.expectedNodes, mock.nodes) {
+			t.Fatalf("test %s failed, %s", test.desc, cmp.Diff(test.expectedNodes, mock.nodes))
 		}
 	}
 }
