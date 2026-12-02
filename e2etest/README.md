@@ -20,6 +20,18 @@ to match the backend bgp the dev-env was created with.
 inv e2etest --bgp-mode frr-k8s
 ```
 
+Running without `--focus` or `--skip` fails instead of running the whole suite: most tests only
+apply to one bgp backend or ip family, so running everything wastes time and reports failures that
+are not real. When it fails, it prints the `--skip` value to use for each environment, for example:
+
+```
+inv e2etest --bgp-mode frr --skip "none|periodic-gratuitous-arp|IPV6|DUALSTACK|FRRK8S-MODE"
+```
+
+The skip values live in `test-skips.yaml` in this directory, which is also what CI uses to build
+`--skip` for its e2e matrix, so the table and CI stay in sync. With a helm deployment, drop
+`periodic-gratuitous-arp` from the value.
+
 Run only BGP test suite:
 
 ```

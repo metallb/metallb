@@ -229,19 +229,12 @@ jobs:
           HELM_FLAGS=""
           echo '/etc/frr/core-%e.%p.%h.%t' | sudo tee /proc/sys/kernel/core_pattern
           if [ ${{ matrix.deployment }} = "helm" ]; then export SPEAKER_SELECTOR="app.kubernetes.io/component=speaker" && export CONTROLLER_SELECTOR="app.kubernetes.io/component=controller"; fi
-          SKIP="none"
           WITH_VRF="--with-vrf"
           FOCUS=""
           FRRK8S_NAMESPACE=""
-          if [ "${{ matrix.deployment }}" == "manifests" ]; then SKIP="$SKIP|periodic-gratuitous-arp"; fi
-          if [ "${{ matrix.bgp-type }}" == "native" ]; then SKIP="$SKIP|FRR|FRR-MODE|FRRK8S-MODE|BFD|VRF|DUALSTACK"; WITH_VRF=""; fi
-          if [ "${{ matrix.ip-family }}" == "ipv4" ]; then SKIP="$SKIP|IPV6|DUALSTACK"; fi
-          if [ "${{ matrix.ip-family }}" == "dual" ]; then SKIP="$SKIP|IPV6"; fi
-          if [ "${{ matrix.ip-family }}" == "ipv6" ]; then SKIP="$SKIP|IPV4|DUALSTACK"; fi
-          if [ "${{ matrix.ip-family }}" == "ipv6" ] && [ ${{ matrix.bgp-type }} == "native" ]; then SKIP="$SKIP|BGP"; fi
-          if [ "${{ matrix.bgp-type }}" == "frr" ]; then SKIP="$SKIP|FRRK8S-MODE"; fi
-          if [ "${{ matrix.bgp-type }}" == "frr-k8s" ]; then SKIP="$SKIP|FRR-MODE"; fi
-          if [ "${{ matrix.bgp-type }}" == "frr-k8s-external" ]; then SKIP="$SKIP|FRR-MODE|metrics|Networkpolicies"; FRRK8NAMESPACE="--frr-k8s-namespace=frr-k8s-system"; fi
+          if [ "${{ matrix.bgp-type }}" == "native" ]; then WITH_VRF=""; fi
+          if [ "${{ matrix.bgp-type }}" == "frr-k8s-external" ]; then FRRK8NAMESPACE="--frr-k8s-namespace=frr-k8s-system"; fi
+          SKIP=$(inv e2e-skips --bgp-type ${{ matrix.bgp-type }} --ip-family ${{ matrix.ip-family }} --deployment ${{ matrix.deployment }})
 
           echo "Skipping $SKIP"
           echo "With VRF $WITH_VRF"

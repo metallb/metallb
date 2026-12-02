@@ -1195,6 +1195,72 @@ def helmdocs(ctx, env="container"):
 
 @task(
     help={
+        "bgp_type": "bgp backend the dev-env was created with. Valid values are native, frr, frr-k8s, frr-k8s-external.",
+        "ip_family": "ip family of the cluster. Valid values are ipv4, ipv6, dual.",
+        "deployment": "how MetalLB was deployed. Valid values are manifests, helm.",
+    }
+)
+def e2e_skips(ctx, bgp_type, ip_family, deployment="manifests"):
+    print(e2e_skips_for(load_e2e_test_skips(), bgp_type, ip_family, deployment))
+
+
+def load_e2e_test_skips():
+    skips_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "e2etest", "test-skips.yaml"
+    )
+    with open(skips_path, "r") as f:
+        return yaml.safe_load(f)
+
+
+def e2e_skips_for(skips, bgp_type, ip_family, deployment="manifests"):
+    try:
+        base = skips["base"]["skip"]
+        deployment_skip = skips["deployment"][deployment]["skip"]
+        family_skip = skips["ip_family"][ip_family]["skip"]
+        bgp_skip = skips["bgp_type"][bgp_type]["skip"]
+    except KeyError as e:
+        raise Exit(message="Unknown e2e environment value: {}".format(e))
+    patterns = list(base) + list(deployment_skip)
+    if bgp_type == "native":
+        patterns += bgp_skip
+    patterns += family_skip
+    for entry in skips.get("combined", []):
+        when = entry["when"]
+        if (
+            when.get("bgp_type", bgp_type) == bgp_type
+            and when.get("ip_family", ip_family) == ip_family
+        ):
+            patterns += entry["skip"]
+    if bgp_type != "native":
+        patterns += bgp_skip
+    seen = set()
+    unique = []
+    for pattern in patterns:
+        if pattern not in seen:
+            seen.add(pattern)
+            unique.append(pattern)
+    return "|".join(unique)
+
+
+def format_e2e_skip_table(skips, bgp_type=None):
+    bgp_types = [bgp_type] if bgp_type else list(skips["bgp_type"])
+    rows = [("BGP type", "IP family", "--skip")]
+    for bgp in bgp_types:
+        for family in skips["ip_family"]:
+            rows.append((bgp, family, e2e_skips_for(skips, bgp, family)))
+    widths = [max(len(row[i]) for row in rows) for i in range(3)]
+    lines = []
+    for i, row in enumerate(rows):
+        lines.append(
+            "  ".join(cell.ljust(widths[j]) for j, cell in enumerate(row)).rstrip()
+        )
+        if i == 0:
+            lines.append("  ".join("-" * widths[j] for j in range(3)))
+    return "\n".join(lines)
+
+
+@task(
+    help={
         "name": "name of the kind cluster to test (only kind uses).",
         "export": "where to export kind logs.",
         "kubeconfig": "kubeconfig location. By default, use the kubeconfig from kind.",
@@ -1242,6 +1308,32 @@ def e2etest(
     frr_k8s_namespace="metallb-system",
 ):
     """Run E2E tests against development cluster."""
+    if not focus and not skip:
+        skips = load_e2e_test_skips()
+        if bgp_mode and bgp_mode not in skips["bgp_type"]:
+            raise Exit(message="Unknown bgp mode: {}".format(bgp_mode))
+        example_bgp = bgp_mode or "frr"
+        example_skip = e2e_skips_for(skips, example_bgp, "ipv4")
+        print(
+            "Running the e2e suite without --focus or --skip runs every "
+            "test, including tests that cannot pass on this environment. "
+            "Pick the --skip value for the environment and rerun, for "
+            "example:"
+        )
+        print(
+            '  inv e2etest --bgp-mode {} --skip "{}"'.format(example_bgp, example_skip)
+        )
+        print("")
+        print(format_e2e_skip_table(skips, bgp_mode))
+        print("")
+        print(
+            "The values above are for a manifests deployment. With "
+            "--helm-install, drop periodic-gratuitous-arp from the value."
+        )
+        raise Exit(
+            message="No --focus or --skip given, not running the e2e suite",
+            code=1,
+        )
     fetch_kubectl()
     fetch_kind()
     fetch_ginkgo()
