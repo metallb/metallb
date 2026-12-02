@@ -33,10 +33,12 @@ The skip values live in `test-skips.yaml` in this directory, which is also what 
 still uses its own hardcoded `--skip` value. With a helm deployment, drop
 `periodic-gratuitous-arp` from the value. The `metrics` specs query
 Prometheus, which the default development cluster does not deploy, so the
-examples above skip them. The `--skip` values in the table do not include
-`metrics`, so on a cluster without Prometheus add it to the value. To run
-the metrics specs, create the cluster with `inv dev-env --with-prometheus`
-and leave `metrics` out of the value.
+runnable examples above skip them. The `--skip` values in the table do not include
+`metrics`, except for `frr-k8s-external`, which already includes it, so on
+a cluster without Prometheus add it to the value. To run the metrics
+specs, create the cluster with `inv dev-env --with-prometheus` and leave
+`metrics` out of the value; for `frr-k8s-external`, drop it from the
+value instead.
 
 Run only BGP test suite:
 
