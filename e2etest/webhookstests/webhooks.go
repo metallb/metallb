@@ -139,6 +139,7 @@ var _ = ginkgo.Describe("Webhooks", func() {
 					},
 				},
 			}
+			resources.BGPAdvs = nil
 			err = ConfigUpdater.Update(resources)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("invalid aggregation length 24: prefix 28 in pool \"pool-webhooks-test\" is more specific than the aggregation length for addresses 1.1.1.0/28, BGP advertisement \"adv-webhooks-test\""))
