@@ -17,25 +17,47 @@ Running the E2E tests against the development cluster requires mandatory field `
 to match the backend bgp the dev-env was created with.
 
 ```
-inv e2etest --bgp-mode frr-k8s
+inv e2etest --bgp-mode frr-k8s --skip "none|periodic-gratuitous-arp|IPV6|DUALSTACK|FRR-MODE|metrics"
 ```
+
+Running without `--focus` or `--skip` fails instead of running the whole suite: most tests only
+apply to one bgp backend or ip family, so running everything wastes time and reports failures that
+are not real. When it fails, it prints the `--skip` value to use for each environment, for example:
+
+```
+inv e2etest --bgp-mode frr --skip "none|periodic-gratuitous-arp|IPV6|DUALSTACK|FRRK8S-MODE"
+```
+
+The skip values live in `test-skips.yaml` in this directory, which is also what CI uses to build
+`--skip` for its e2e matrix job, so the table and that job stay in sync. The e2e-use-operator job
+still uses its own hardcoded `--skip` value. With a helm deployment, drop
+`periodic-gratuitous-arp` from the value. The `metrics` specs query
+Prometheus, which the default development cluster does not deploy, so the
+runnable examples above skip them. The `--skip` values in the table do not include
+`metrics`, except for `frr-k8s-external`, which already includes it, so on
+a cluster without Prometheus add it to the value. To run the metrics
+specs, create the cluster with `inv dev-env --with-prometheus` and leave
+`metrics` out of the value. For `frr-k8s-external`, keep `metrics` in
+the value instead: Prometheus scraping for the external frr-k8s
+backend is not set up in either deployment, so the metrics specs
+are not supported for that backend.
 
 Run only BGP test suite:
 
 ```
-inv e2etest --bgp-mode frr-k8s --focus BGP
+inv e2etest --bgp-mode frr-k8s --focus BGP --skip metrics
 ```
 
 Run only L2 test suite:
 
 ```
-inv e2etest --bgp-mode frr-k8s --focus L2
+inv e2etest --bgp-mode frr-k8s --focus L2 --skip metrics
 ```
 
 Run with additional ginkgo parameters for example:
 
 ```
-inv e2etest --bgp-mode frr-k8s --ginkgo-params="--until-it-fails -v"
+inv e2etest --bgp-mode frr-k8s --skip "none|periodic-gratuitous-arp|IPV6|DUALSTACK|FRR-MODE|metrics" --ginkgo-params="--until-it-fails -v"
 ```
 
 The test suite will run the appropriate tests against the cluster.

@@ -1,0 +1,48 @@
+# Skip patterns for the e2e test suite, per environment.
+#
+# This is the single source of truth for the --skip values used by
+# `inv e2etest`: tasks.py reads it to print the table of skips when the
+# task is run without --focus or --skip, and CI reads it through
+# `inv e2e-skips` to build the --skip flag for the e2e matrix job.
+# The values mirror the skip logic of the e2e job in
+# .github/workflows/ci.yaml, so a change here must stay in sync with CI.
+#
+# Each environment starts from `base`, then adds the entries for its
+# deployment, the native bgp patterns when the bgp type is native, its
+# ip family, any entry under `combined` whose conditions all match,
+# and the bgp patterns for the other bgp types. The order matches the
+# order CI builds the flag in, so the joined values are identical.
+# Duplicate patterns are dropped when the values are joined.
+
+base:
+  skip: ["none"]
+
+deployment:
+  manifests:
+    skip: ["periodic-gratuitous-arp"]
+  helm:
+    skip: []
+
+bgp_type:
+  native:
+    skip: ["FRR", "FRR-MODE", "FRRK8S-MODE", "BFD", "VRF", "DUALSTACK"]
+  frr:
+    skip: ["FRRK8S-MODE"]
+  frr-k8s:
+    skip: ["FRR-MODE"]
+  frr-k8s-external:
+    skip: ["FRR-MODE", "metrics", "Networkpolicies"]
+
+ip_family:
+  ipv4:
+    skip: ["IPV6", "DUALSTACK"]
+  ipv6:
+    skip: ["IPV4", "DUALSTACK"]
+  dual:
+    skip: ["IPV6"]
+
+combined:
+  - when:
+      bgp_type: native
+      ip_family: ipv6
+    skip: ["BGP"]
