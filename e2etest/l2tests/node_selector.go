@@ -31,7 +31,8 @@ var _ = ginkgo.Describe("L2", func() {
 
 	ginkgo.AfterEach(func() {
 		if nodeToLabel != nil {
-			k8s.RemoveLabelFromNode(nodeToLabel.Name, "bgp-node-selector-test", cs)
+			k8s.RemoveLabelFromNode(nodeToLabel.Name, "l2-node-selector-test", cs)
+			nodeToLabel = nil
 		}
 
 		if ginkgo.CurrentSpecReport().Failed() {

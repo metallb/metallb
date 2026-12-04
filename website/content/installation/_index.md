@@ -305,6 +305,28 @@ When upgrading MetalLB, always check the [release notes](https://metallb.io/rele
 to see the changes and required actions, if any. Pay special attention to the release notes when
 upgrading to newer major/minor releases.
 
+{{% notice warning %}}
+**Check IPv6 BGP aggregation before upgrading**: If an `IPAddressPool` contains
+an IPv6 range that crosses the IPv4-mapped block (`::ffff:0:0/96`), its BGP
+aggregation settings may need updating.
+
+Older versions could incorrectly use the mapped block when deciding whether
+an IPv6 aggregation setting was valid. MetalLB now checks the remaining IPv6
+parts of the range separately and excludes the mapped block from allocation.
+As a result, some previously accepted settings are now rejected.
+
+For example, the range `::fffe:ffff:ffff-::1:0:0:0` requires
+`aggregationLengthV6: 128`. A value of `127` is rejected with
+`invalid aggregation length 127: prefix 128`.
+
+Before upgrading, update the associated `BGPAdvertisement` to use
+`aggregationLengthV6: 128` for this range, or omit the field to use its default
+of `128`.
+
+Not every range crossing the mapped block requires `128`. Other ranges may
+still support aggregation, depending on the IPv6 prefixes they contain.
+{{% /notice %}}
+
 Unless specified otherwise in the release notes, upgrade MetalLB using one of the
 methods described above:
 
