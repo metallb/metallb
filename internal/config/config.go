@@ -1006,8 +1006,8 @@ func validateBGPAdvPerPool(adv *BGPAdvertisement, pool *Pool) error {
 		// We reject if none of the cidrs are compatible with the aggregation length.
 		lowest := lowestMask(cidrs)
 		if maxLength < lowest {
-			return fmt.Errorf("invalid aggregation length %d: prefix %d in "+
-				"this pool is more specific than the aggregation length for addresses %s", adv.AggregationLength, lowest, addr)
+			return fmt.Errorf("invalid aggregation length %d: prefix %d in pool %q is more specific "+
+				"than the aggregation length for addresses %s, BGP advertisement %q", maxLength, lowest, pool.Name, addr, adv.Name)
 		}
 	}
 
