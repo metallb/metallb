@@ -138,7 +138,7 @@ into the CRDs, or provide some offline tool in charge of that (the latter option
 
 #### Impact on users currently using the MetalLB operator
 
-The operator already exposes CRDs, mapped directly to the current configmap entitites.
+The operator already exposes CRDs, mapped directly to the current configmap entities.
 Changing the CRDs layout will impact them, and in order to mitigate the behaviour, conversion webhooks will be implemented to support both the old and the new versions
 of the API, until the old version is deprecated.
 

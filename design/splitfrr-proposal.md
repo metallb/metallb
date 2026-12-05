@@ -20,7 +20,7 @@ They require receiving routes via BGP for multiple reasons:
 - When enabling anycast gw in some routers, then bgp peering does not work anymore. Because of this, they require ecmp routes to be able to establish HA in their egress path
 - Having a way to configure multiple DCGWs in an active - active fashion allows a better balance of the egress traffic and a quicker failure detection with BFD
 
-MetalLB is meant to announce routes (in particular, to reach Services of type LoadBalancer) only, so it is definetely not the right place to implement a broader FRR configuration.
+MetalLB is meant to announce routes (in particular, to reach Services of type LoadBalancer) only, so it is definitely not the right place to implement a broader FRR configuration.
 
 At the same time, the approach of having a single FRR instance is optimal for both performances and for limiting
 the number of open sessions (see more on the [Alternatives](#Alternatives) section).
