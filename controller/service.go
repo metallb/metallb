@@ -84,10 +84,7 @@ func (c *controller) convergeBalancer(l log.Logger, key string, svc *v1.Service)
 		}
 	}
 
-	familyPolicy := v1.IPFamilyPolicySingleStack
-	if svc.Spec.IPFamilyPolicy != nil {
-		familyPolicy = *(svc.Spec.IPFamilyPolicy)
-	}
+	familyPolicy := familyPolicyFor(svc)
 	if familyPolicy == v1.IPFamilyPolicyRequireDualStack && len(svc.Spec.ClusterIPs) < 2 {
 		level.Error(l).Log("event", "clearAssignment", "reason", "requires dual stack but clusterips are not dual stack", "clusterips", svc.Spec.ClusterIPs)
 		c.client.Errorf(svc, "not enough clusterips", "Service requires dual stack but not enough clusterips %v", svc.Spec.ClusterIPs)
@@ -159,7 +156,10 @@ func (c *controller) convergeBalancer(l log.Logger, key string, svc *v1.Service)
 	// If svc currently has 1 ip, policy PreferDualStack and dual stack clusterips,
 	// try assigning ip from the missing family and same pool. A single clusterip keeps
 	// the lb ip of its own family: serviceFamilyChanged would clear the extra one.
-	if len(lbIPs) == 1 && familyPolicy == v1.IPFamilyPolicyPreferDualStack && len(svc.Spec.ClusterIPs) > 1 {
+	// Addresses the user pinned are left alone, otherwise the extra one is added here
+	// and dropped again by the requested IP check above, on every reconcile.
+	if len(lbIPs) == 1 && familyPolicy == v1.IPFamilyPolicyPreferDualStack &&
+		len(svc.Spec.ClusterIPs) > 1 && !requestsSpecificIPs(svc) {
 		level.Info(l).Log("event", "tryAssignAdditionalIP", "msg", "familyPolicy is PreferDualStack, trying to assign additional ip")
 		currentPool := c.ips.Pool(key)
 		// Try assigning a new ip with the missing stack and from the same pool.
@@ -280,7 +280,12 @@ func (c *controller) allocateIPs(key string, svc *v1.Service) ([]net.IP, error) 
 
 	// If the user asked for a specific IPs, try that.
 	if len(desiredLbIPs) > 0 {
-		if serviceIPFamily != desiredLbIPFamily {
+		// A PreferDualStack service is allowed to end up with one address, as the
+		// allocator does when a pool holds a single family, so pinning one family
+		// is a narrower request rather than a family mismatch.
+		singleFamilyAllowed := serviceIPFamily == ipfamily.DualStack &&
+			familyPolicyFor(svc) == v1.IPFamilyPolicyPreferDualStack
+		if serviceIPFamily != desiredLbIPFamily && !singleFamilyAllowed {
 			return nil, fmt.Errorf("requested loadBalancer IP(s) %q does not match the ipFamily of the service", desiredLbIPs)
 		}
 		if err := c.ips.Assign(key, svc, desiredLbIPs, k8salloc.Ports(svc), SharingKey(svc), k8salloc.BackendKey(svc)); err != nil {
@@ -347,6 +352,22 @@ func getDesiredLbIPs(svc *v1.Service) ([]net.IP, ipfamily.Family, error) {
 	desiredLbIPFamily := ipfamily.ForAddress(desiredLbIP)
 
 	return desiredLbIPs, desiredLbIPFamily, nil
+}
+
+// familyPolicyFor returns the ipFamilyPolicy of a service, defaulting to
+// SingleStack when the field is unset.
+func familyPolicyFor(svc *v1.Service) v1.IPFamilyPolicy {
+	if svc.Spec.IPFamilyPolicy != nil {
+		return *(svc.Spec.IPFamilyPolicy)
+	}
+	return v1.IPFamilyPolicySingleStack
+}
+
+// requestsSpecificIPs reports whether the user pinned the load balancer
+// addresses of a service.
+func requestsSpecificIPs(svc *v1.Service) bool {
+	return valueForAnnotation(svc.Annotations, AnnotationLoadBalancerIPs, DeprecatedAnnotationLoadBalancerIPs) != "" ||
+		svc.Spec.LoadBalancerIP != ""
 }
 
 func isEqualIPs(ipsA, ipsB []net.IP) bool {

@@ -197,6 +197,13 @@ func TestControllerMutation(t *testing.T) {
 			ServiceAllocations: &config.ServiceAllocation{Namespaces: sets.New("test-ns1"),
 				ServiceSelectors: []labels.Selector{testSelector}, Priority: 5},
 		},
+		// Dual stack and reachable only by an explicit request, so the
+		// addresses below do not collide with the auto assigned pools.
+		"pool13": {
+			Name:       "pool13",
+			AutoAssign: false,
+			CIDR:       []*net.IPNet{ipnet("4.5.6.7/32"), ipnet("4000::1/128")},
+		},
 	}, ByNamespace: map[string][]string{"test-ns1": {"pool6", "pool7", "pool11", "pool12"}, "test-ns2": {"pool9"}},
 		ByServiceSelector: []string{"pool8", "pool10", "pool11", "pool12"},
 	}
@@ -933,6 +940,91 @@ func TestControllerMutation(t *testing.T) {
 					IPFamilyPolicy: &IPFamilyPolicyPreferDualStack,
 				},
 				Status: statusAssigned([]string{"1.2.3.0", "1000::"}),
+			},
+		},
+		{
+			desc: "request a single ipv4 with PreferDualStack policy and dual stack clusterips",
+			in: &v1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{
+						AnnotationLoadBalancerIPs: "4.5.6.7",
+					},
+				},
+				Spec: v1.ServiceSpec{
+					Type:           "LoadBalancer",
+					ClusterIPs:     []string{"1.2.3.4", "3000::1"},
+					IPFamilyPolicy: &IPFamilyPolicyPreferDualStack,
+				},
+			},
+			want: &v1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{
+						AnnotationLoadBalancerIPs: "4.5.6.7",
+					},
+				},
+				Spec: v1.ServiceSpec{
+					Type:           "LoadBalancer",
+					ClusterIPs:     []string{"1.2.3.4", "3000::1"},
+					IPFamilyPolicy: &IPFamilyPolicyPreferDualStack,
+				},
+				Status: statusAssigned([]string{"4.5.6.7"}),
+			},
+		},
+		{
+			desc: "request a single ipv6 with PreferDualStack policy and dual stack clusterips",
+			in: &v1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{
+						AnnotationLoadBalancerIPs: "4000::1",
+					},
+				},
+				Spec: v1.ServiceSpec{
+					Type:           "LoadBalancer",
+					ClusterIPs:     []string{"1.2.3.4", "3000::1"},
+					IPFamilyPolicy: &IPFamilyPolicyPreferDualStack,
+				},
+			},
+			want: &v1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{
+						AnnotationLoadBalancerIPs: "4000::1",
+					},
+				},
+				Spec: v1.ServiceSpec{
+					Type:           "LoadBalancer",
+					ClusterIPs:     []string{"1.2.3.4", "3000::1"},
+					IPFamilyPolicy: &IPFamilyPolicyPreferDualStack,
+				},
+				Status: statusAssigned([]string{"4000::1"}),
+			},
+		},
+		{
+			desc: "keep only the requested ip with PreferDualStack policy and dual stack clusterips",
+			in: &v1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{
+						AnnotationLoadBalancerIPs: "4.5.6.7",
+					},
+				},
+				Spec: v1.ServiceSpec{
+					Type:           "LoadBalancer",
+					ClusterIPs:     []string{"1.2.3.4", "3000::1"},
+					IPFamilyPolicy: &IPFamilyPolicyPreferDualStack,
+				},
+				Status: statusAssigned([]string{"4.5.6.7"}),
+			},
+			want: &v1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{
+						AnnotationLoadBalancerIPs: "4.5.6.7",
+					},
+				},
+				Spec: v1.ServiceSpec{
+					Type:           "LoadBalancer",
+					ClusterIPs:     []string{"1.2.3.4", "3000::1"},
+					IPFamilyPolicy: &IPFamilyPolicyPreferDualStack,
+				},
+				Status: statusAssigned([]string{"4.5.6.7"}),
 			},
 		},
 		{
