@@ -36,6 +36,7 @@ func dumpConfig(cfg *config.Config) string {
 	for _, p := range cfg.Peers {
 		p1 := *p
 		p1.Password = "<retracted>"
+		p1.SecretPassword = "<retracted>"
 		toDump.Peers[p.Name] = &p1
 	}
 	return spew.Sdump(toDump)
