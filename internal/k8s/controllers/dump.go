@@ -25,6 +25,7 @@ func dumpClusterResources(c *config.ClusterResources) string {
 	for k, s := range c.PasswordSecrets {
 		secretToDump := *s.DeepCopy()
 		secretToDump.Data = nil
+		delete(secretToDump.Annotations, corev1.LastAppliedConfigAnnotation)
 		withNoSecret.PasswordSecrets[k] = secretToDump
 	}
 	return dumpResource(withNoSecret)
@@ -36,6 +37,7 @@ func dumpConfig(cfg *config.Config) string {
 	for _, p := range cfg.Peers {
 		p1 := *p
 		p1.Password = "<retracted>"
+		p1.SecretPassword = "<retracted>"
 		toDump.Peers[p.Name] = &p1
 	}
 	return spew.Sdump(toDump)
@@ -54,6 +56,9 @@ func sanitizeBGPPeer(peers ...metallbv1beta2.BGPPeer) []metallbv1beta2.BGPPeer {
 	for _, p := range peers {
 		toAdd := p.DeepCopy()
 		toAdd.Spec.Password = "<retracted>"
+		// the last applied configuration holds a copy of the whole spec,
+		// password included.
+		delete(toAdd.Annotations, corev1.LastAppliedConfigAnnotation)
 		res = append(res, *toAdd)
 	}
 	return res
