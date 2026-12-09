@@ -289,7 +289,7 @@ var _ = ginkgo.Describe("L2", func() {
 
 			Eventually(func() error {
 				var err error
-				nodeToSet, err = nodeForService(svc, allNodes.Items)
+				nodeToSet, err = nodeForService(svc, allNodes.Items, executor.Host)
 				if err != nil {
 					return err
 				}
@@ -304,13 +304,12 @@ var _ = ginkgo.Describe("L2", func() {
 			}()
 
 			ginkgo.By("validating the service is announced from a different node")
-			Eventually(func() string {
-				node, err := nodeForService(svc, allNodes.Items)
-				if err != nil {
-					return ""
-				}
-				return node.Name
-			}, time.Minute, time.Second).ShouldNot(Equal(nodeToSet.Name))
+			Eventually(func() (*corev1.Node, error) {
+				return nodeForService(svc, allNodes.Items, executor.Host)
+			}, time.Minute, time.Second).Should(And(
+				Not(BeNil()),
+				HaveField("Name", Not(Equal(nodeToSet.Name))),
+			))
 
 			ginkgo.By("setting the NetworkUnavailable condition back to false")
 			err = k8s.SetNodeCondition(cs, nodeToSet.Name, corev1.NodeNetworkUnavailable, corev1.ConditionFalse)
@@ -318,7 +317,7 @@ var _ = ginkgo.Describe("L2", func() {
 
 			ginkgo.By("validating the service is announced back again from the previous node")
 			Eventually(func() string {
-				node, err := nodeForService(svc, allNodes.Items)
+				node, err := nodeForService(svc, allNodes.Items, executor.Host)
 				if err != nil {
 					return ""
 				}
@@ -341,7 +340,7 @@ var _ = ginkgo.Describe("L2", func() {
 
 			Eventually(func() error {
 				var err error
-				nodeToSet, err = nodeForService(svc, allNodes.Items)
+				nodeToSet, err = nodeForService(svc, allNodes.Items, executor.Host)
 				if err != nil {
 					return err
 				}
@@ -357,20 +356,19 @@ var _ = ginkgo.Describe("L2", func() {
 			}()
 
 			ginkgo.By("validating the service is announced from a different node")
-			Eventually(func() string {
-				node, err := nodeForService(svc, allNodes.Items)
-				if err != nil {
-					return ""
-				}
-				return node.Name
-			}, time.Minute, time.Second).ShouldNot(Equal(nodeToSet.Name))
+			Eventually(func() (*corev1.Node, error) {
+				return nodeForService(svc, allNodes.Items, executor.Host)
+			}, time.Minute, time.Second).Should(And(
+				Not(BeNil()),
+				HaveField("Name", Not(Equal(nodeToSet.Name))),
+			))
 
 			ginkgo.By("removing the NodeExcludeBalancers label of the node")
 			k8s.RemoveLabelFromNode(nodeToSet.Name, corev1.LabelNodeExcludeBalancers, cs)
 
 			ginkgo.By("validating the service is announced back again from the previous node")
 			Eventually(func() string {
-				node, err := nodeForService(svc, allNodes.Items)
+				node, err := nodeForService(svc, allNodes.Items, executor.Host)
 				if err != nil {
 					return ""
 				}

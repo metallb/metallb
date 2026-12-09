@@ -339,7 +339,7 @@ var _ = ginkgo.Describe("L2-interface selector", func() {
 				Expect(err).NotTo(HaveOccurred())
 
 				Eventually(func() string {
-					node, err := nodeForService(svc, allNodes.Items)
+					node, err := nodeForService(svc, allNodes.Items, executor.Host)
 					if err != nil {
 						return ""
 					}
