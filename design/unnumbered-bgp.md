@@ -11,7 +11,7 @@ fabric and on the cluster side.
 ## Motivation
 
 Using BGP unnumbered peering, which dynamically discovers IPV6 neighbors,
-reduces the burden of the network administrator to configue all
+reduces the burden of the network administrator to configure all
 interfaces on the network fabric or on the cluster nodes to have IPv4
 addressing just for the BGP peering. By using BGP unnumbered, cluster administrator
 avoids to specify the address of each neihbor. Unnumbered BGP utilizes IPv6
@@ -23,7 +23,7 @@ link local address to automatically decide which peer to connect to.
   connected) between the interfaces two BGP speakers are using
 - IPv6 must be enabled on that interfaces, and with LLA (Link Local IPv6 Address) enabled.
   Note: the use of IPv6 LLA does not require a full IPv6 deployment
-- IPv6 RAs (Router Advertisments) must be enabled (it should be safe when p2p and no IP address on the interface).
+- IPv6 RAs (Router Advertisements) must be enabled (it should be safe when p2p and no IP address on the interface).
 
 ## Goals
 
@@ -148,7 +148,7 @@ neighbor {{.neighbor.Addr}} disable-connected-check
 
 ### Topics
 
-#### IPv6 RAs (Route Advertisments) enabled on both ends of the link
+#### IPv6 RAs (Route Advertisements) enabled on both ends of the link
 
 According to the design of unnumber BGP peering, we need to enable RAs. By
 observation it seems that FRR/Zebra component is auto-enabling RAs when the BGP
