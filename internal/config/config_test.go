@@ -4374,6 +4374,39 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestValidateBGPAdvPerPoolErrorNamesPoolAndAdvertisement(t *testing.T) {
+	crs := ClusterResources{
+		Pools: []v1beta1.IPAddressPool{
+			{
+				ObjectMeta: metav1.ObjectMeta{Name: "pool1"},
+				Spec: v1beta1.IPAddressPoolSpec{
+					Addresses: []string{
+						"192.168.10.10/30",
+					},
+				},
+			},
+		},
+		BGPAdvs: []v1beta1.BGPAdvertisement{
+			{
+				ObjectMeta: metav1.ObjectMeta{Name: "adv1"},
+				Spec: v1beta1.BGPAdvertisementSpec{
+					AggregationLength: ptr.To[int32](24),
+					IPAddressPools:    []string{"pool1"},
+				},
+			},
+		},
+	}
+	_, err := For(crs, DontValidate, ForOptions{})
+	if err == nil {
+		t.Fatalf("expected an error, got none")
+	}
+	for _, want := range []string{"pool1", "adv1"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("expected error to name %q, got: %s", want, err)
+		}
+	}
+}
+
 func TestContainsAdvertisement(t *testing.T) {
 	tests := []struct {
 		desc    string
