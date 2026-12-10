@@ -4,17 +4,25 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/go-kit/log"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	metallbv1beta1 "go.universe.tf/metallb/api/v1beta1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
@@ -200,7 +208,22 @@ func TestNewConfigStateConditionReporterPredicate(t *testing.T) {
 		targetName      = "controller"
 	)
 
-	p := NewConfigStateConditionReporterPredicate(targetNamespace, targetName)
+	p := NewConfigStateConditionReporterPredicate(targetNamespace, targetName, ConditionTypePoolReconcilerValid)
+
+	valid := metav1.Condition{Type: ConditionTypePoolReconcilerValid, Status: metav1.ConditionTrue, Reason: ErrorTypeNone}
+	invalid := metav1.Condition{Type: ConditionTypePoolReconcilerValid, Status: metav1.ConditionFalse, Reason: ErrorTypeConfiguration, Message: "broken"}
+	otherValid := metav1.Condition{Type: ConditionTypeConfigReconcilerValid, Status: metav1.ConditionTrue, Reason: ErrorTypeNone}
+	otherInvalid := metav1.Condition{Type: ConditionTypeConfigReconcilerValid, Status: metav1.ConditionFalse, Reason: ErrorTypeConfiguration, Message: "broken"}
+	configState := func(name string, conditions ...metav1.Condition) *metallbv1beta1.ConfigurationState {
+		return &metallbv1beta1.ConfigurationState{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: targetNamespace},
+			Status:     metallbv1beta1.ConfigurationStateStatus{Conditions: conditions},
+		}
+	}
+	withResult := func(state *metallbv1beta1.ConfigurationState, result metallbv1beta1.ConfigurationResult) *metallbv1beta1.ConfigurationState {
+		state.Status.Result = result
+		return state
+	}
 
 	tests := map[string]struct {
 		event any
@@ -239,22 +262,32 @@ func TestNewConfigStateConditionReporterPredicate(t *testing.T) {
 			},
 			want: false,
 		},
-		"Update always returns false": {
+		"Update changing the condition": {
+			event: event.UpdateEvent{ObjectOld: configState(targetName, valid), ObjectNew: configState(targetName, invalid)},
+			want:  true,
+		},
+		"Update adding the condition": {
+			event: event.UpdateEvent{ObjectOld: configState(targetName), ObjectNew: configState(targetName, valid)},
+			want:  true,
+		},
+		"Update removing the condition": {
+			event: event.UpdateEvent{ObjectOld: configState(targetName, valid, otherValid), ObjectNew: configState(targetName, otherValid)},
+			want:  true,
+		},
+		"Update keeping the condition": {
 			event: event.UpdateEvent{
-				ObjectOld: &metallbv1beta1.ConfigurationState{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      targetName,
-						Namespace: targetNamespace,
-					},
-				},
-				ObjectNew: &metallbv1beta1.ConfigurationState{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      targetName,
-						Namespace: targetNamespace,
-					},
-				},
+				ObjectOld: configState(targetName, valid),
+				ObjectNew: withResult(configState(targetName, valid), metallbv1beta1.ConfigurationResultValid),
 			},
 			want: false,
+		},
+		"Update changing another condition": {
+			event: event.UpdateEvent{ObjectOld: configState(targetName, valid, otherValid), ObjectNew: configState(targetName, valid, otherInvalid)},
+			want:  false,
+		},
+		"Update changing the condition of a different CR": {
+			event: event.UpdateEvent{ObjectOld: configState("other", valid), ObjectNew: configState("other", invalid)},
+			want:  false,
 		},
 		"Delete matching CR": {
 			event: event.DeleteEvent{
@@ -434,6 +467,190 @@ func TestNewConfigurationStateReconcilerPredicate(t *testing.T) {
 
 			if got != test.want {
 				t.Errorf("predicate returned %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestReportConfigStateCondition(t *testing.T) {
+	key := types.NamespacedName{Name: "speaker-node1", Namespace: testNamespace}
+	oneHourAgo := metav1.NewTime(time.Now().Add(-time.Hour).Truncate(time.Second))
+
+	valid := metav1.Condition{
+		Type:   ConditionTypeConfigReconcilerValid,
+		Status: metav1.ConditionTrue,
+		Reason: ErrorTypeNone,
+	}
+	invalid := metav1.Condition{
+		Type:    ConditionTypeConfigReconcilerValid,
+		Status:  metav1.ConditionFalse,
+		Reason:  ErrorTypeConfiguration,
+		Message: "configuration error: peer1 is broken",
+	}
+	invalidOtherMessage := invalid
+	invalidOtherMessage.Message = "configuration error: peer2 is broken"
+
+	newConfigState := func(conditions ...metav1.Condition) *metallbv1beta1.ConfigurationState {
+		return &metallbv1beta1.ConfigurationState{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Status:     metallbv1beta1.ConfigurationStateStatus{Conditions: conditions},
+		}
+	}
+
+	// newClient returns a fake client holding the given objects, wrapped by
+	// funcs, and a counter of the status writes sent through it.
+	newClient := func(t *testing.T, funcs interceptor.Funcs, objects ...client.Object) (client.WithWatch, *int) {
+		t.Helper()
+		fakeClient, err := newFakeClient(objects)
+		if err != nil {
+			t.Fatalf("failed to create fake client: %v", err)
+		}
+		writes := 0
+		return withStatusWriteCounter(interceptor.NewClient(fakeClient, funcs), &writes), &writes
+	}
+
+	report := func(t *testing.T, c client.Client, condition metav1.Condition) {
+		t.Helper()
+		if err := reportConfigStateCondition(context.Background(), c, key, "configReconciler", condition); err != nil {
+			t.Fatalf("failed to report condition: %v", err)
+		}
+	}
+
+	get := func(t *testing.T, c client.Client) *metallbv1beta1.ConfigurationState {
+		t.Helper()
+		configState := &metallbv1beta1.ConfigurationState{}
+		if err := c.Get(context.Background(), key, configState); err != nil {
+			t.Fatalf("failed to get ConfigurationState: %v", err)
+		}
+		return configState
+	}
+
+	getCondition := func(t *testing.T, c client.Client, conditionType string) metav1.Condition {
+		t.Helper()
+		condition := meta.FindStatusCondition(get(t, c).Status.Conditions, conditionType)
+		if condition == nil {
+			t.Fatalf("condition %s not found", conditionType)
+		}
+		return *condition
+	}
+
+	expectWrites := func(t *testing.T, got *int, want int) {
+		t.Helper()
+		if *got != want {
+			t.Fatalf("expected %d status writes, got %d", want, *got)
+		}
+	}
+
+	t.Run("LastTransitionTime is kept while the status is unchanged", func(t *testing.T) {
+		stored := invalid
+		stored.LastTransitionTime = oneHourAgo
+		c, writes := newClient(t, interceptor.Funcs{}, newConfigState(stored))
+
+		report(t, c, invalidOtherMessage)
+		expectWrites(t, writes, 1)
+		got := getCondition(t, c, invalid.Type)
+		if diff := cmp.Diff(invalidOtherMessage, got, cmpopts.IgnoreFields(metav1.Condition{}, "LastTransitionTime")); diff != "" {
+			t.Fatalf("condition mismatch (-want +got):\n%s", diff)
+		}
+		if !got.LastTransitionTime.Equal(&oneHourAgo) {
+			t.Fatalf("expected LastTransitionTime %v, got %v", oneHourAgo, got.LastTransitionTime)
+		}
+	})
+
+	t.Run("missing resource gets the condition once created", func(t *testing.T) {
+		c, writes := newClient(t, interceptor.Funcs{})
+
+		// The reporter runs before the resource is created: nothing to write,
+		// the creation triggers a new report.
+		report(t, c, valid)
+		expectWrites(t, writes, 0)
+
+		if err := c.Create(context.Background(), newConfigState()); err != nil {
+			t.Fatalf("failed to create ConfigurationState: %v", err)
+		}
+		report(t, c, valid)
+		expectWrites(t, writes, 1)
+		getCondition(t, c, valid.Type)
+	})
+
+	t.Run("stale read does not overwrite the resource", func(t *testing.T) {
+		var stale *metallbv1beta1.ConfigurationState
+		// Mimics a cache that has not observed the last writes yet.
+		c, writes := newClient(t, interceptor.Funcs{
+			Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if configState, ok := obj.(*metallbv1beta1.ConfigurationState); ok && stale != nil {
+					stale.DeepCopyInto(configState)
+					return nil
+				}
+				return cl.Get(ctx, key, obj, opts...)
+			},
+		}, newConfigState())
+
+		report(t, c, valid)
+		validState := get(t, c)
+		report(t, c, invalid)
+		expectWrites(t, writes, 2)
+
+		stale = validState
+		err := reportConfigStateCondition(context.Background(), c, key, "configReconciler", invalidOtherMessage)
+		if !apierrors.IsConflict(err) {
+			t.Fatalf("expected a conflict, got %v", err)
+		}
+		stale = nil
+		if diff := cmp.Diff(invalid, getCondition(t, c, invalid.Type), cmpopts.IgnoreFields(metav1.Condition{}, "LastTransitionTime")); diff != "" {
+			t.Fatalf("condition mismatch (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestHandleReportError(t *testing.T) {
+	conflict := apierrors.NewConflict(schema.GroupResource{Resource: "configurationstates"}, "speaker-node1", errors.New("object was modified"))
+	reconcileErr := errors.New("reconcile failed")
+	reportErr := errors.New("report failed")
+
+	tests := map[string]struct {
+		reportErr   error
+		retErr      error
+		result      ctrl.Result
+		wantResult  ctrl.Result
+		wantErrs    []error
+		wantNoError bool
+	}{
+		"conflict requeues without error": {
+			reportErr:   conflict,
+			wantResult:  ctrl.Result{RequeueAfter: conflictRequeueDelay},
+			wantNoError: true,
+		},
+		"conflict keeps a sooner requeue": {
+			reportErr:   conflict,
+			result:      ctrl.Result{RequeueAfter: time.Millisecond},
+			wantResult:  ctrl.Result{RequeueAfter: time.Millisecond},
+			wantNoError: true,
+		},
+		"conflict joins an existing error": {
+			reportErr: conflict,
+			retErr:    reconcileErr,
+			wantErrs:  []error{reconcileErr, conflict},
+		},
+		"other error is returned": {
+			reportErr: reportErr,
+			wantErrs:  []error{reportErr},
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			result, retErr := test.result, test.retErr
+			handleReportError(log.NewNopLogger(), "test", test.reportErr, &result, &retErr)
+			if result != test.wantResult {
+				t.Fatalf("expected result %+v, got %+v", test.wantResult, result)
+			}
+			if test.wantNoError && retErr != nil {
+				t.Fatalf("expected no error, got %v", retErr)
+			}
+			for _, want := range test.wantErrs {
+				if !errors.Is(retErr, want) {
+					t.Fatalf("expected error %v in %v", want, retErr)
+				}
 			}
 		})
 	}
