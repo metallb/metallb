@@ -17,7 +17,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -359,33 +361,46 @@ const memberlistConfigPath = "/etc/metallb/memberlist/config.json"
 
 // memberlistFileConfig is the complete set of memberlist.Config fields exposed
 // for external configuration via a ConfigMap file. All fields are required when
-// the file is present — omitting a field is an error. Duration values must use
+// the file is present, omitting a field (or setting it to null) is an error. Duration values must use
 // Go duration string format (e.g. "5s", "200ms").
 type memberlistFileConfig struct {
-	TCPTimeout              string `json:"TCPTimeout"`
-	IndirectChecks          int    `json:"IndirectChecks"`
-	RetransmitMult          int    `json:"RetransmitMult"`
-	SuspicionMult           int    `json:"SuspicionMult"`
-	SuspicionMaxTimeoutMult int    `json:"SuspicionMaxTimeoutMult"`
-	PushPullInterval        string `json:"PushPullInterval"`
-	ProbeTimeout            string `json:"ProbeTimeout"`
-	ProbeInterval           string `json:"ProbeInterval"`
-	DisableTcpPings         bool   `json:"DisableTcpPings"`
-	AwarenessMaxMultiplier  int    `json:"AwarenessMaxMultiplier"`
-	GossipNodes             int    `json:"GossipNodes"`
-	GossipInterval          string `json:"GossipInterval"`
-	GossipToTheDeadTime     string `json:"GossipToTheDeadTime"`
-	GossipVerifyIncoming    bool   `json:"GossipVerifyIncoming"`
-	GossipVerifyOutgoing    bool   `json:"GossipVerifyOutgoing"`
-	EnableCompression       bool   `json:"EnableCompression"`
-	HandoffQueueDepth       int    `json:"HandoffQueueDepth"`
-	UDPBufferSize           int    `json:"UDPBufferSize"`
-	QueueCheckInterval      string `json:"QueueCheckInterval"`
+	TCPTimeout              *string `json:"TCPTimeout"`
+	IndirectChecks          *int    `json:"IndirectChecks"`
+	RetransmitMult          *int    `json:"RetransmitMult"`
+	SuspicionMult           *int    `json:"SuspicionMult"`
+	SuspicionMaxTimeoutMult *int    `json:"SuspicionMaxTimeoutMult"`
+	PushPullInterval        *string `json:"PushPullInterval"`
+	ProbeTimeout            *string `json:"ProbeTimeout"`
+	ProbeInterval           *string `json:"ProbeInterval"`
+	DisableTcpPings         *bool   `json:"DisableTcpPings"`
+	AwarenessMaxMultiplier  *int    `json:"AwarenessMaxMultiplier"`
+	GossipNodes             *int    `json:"GossipNodes"`
+	GossipInterval          *string `json:"GossipInterval"`
+	GossipToTheDeadTime     *string `json:"GossipToTheDeadTime"`
+	GossipVerifyIncoming    *bool   `json:"GossipVerifyIncoming"`
+	GossipVerifyOutgoing    *bool   `json:"GossipVerifyOutgoing"`
+	EnableCompression       *bool   `json:"EnableCompression"`
+	HandoffQueueDepth       *int    `json:"HandoffQueueDepth"`
+	UDPBufferSize           *int    `json:"UDPBufferSize"`
+	QueueCheckInterval      *string `json:"QueueCheckInterval"`
+}
+
+// missingFields returns the JSON keys of the fields that the file left out
+// (or set to null), in declaration order.
+func (fc *memberlistFileConfig) missingFields() []string {
+	var missing []string
+	v := reflect.ValueOf(fc).Elem()
+	for i := 0; i < v.NumField(); i++ {
+		if v.Field(i).IsNil() {
+			missing = append(missing, v.Type().Field(i).Tag.Get("json"))
+		}
+	}
+	return missing
 }
 
 // tryToLoadMemberListConfig attempts to load memberlist configuration from the
 // given path. Returns the parsed config on success, or an error if reading or
-// parsing fails.
+// parsing fails, or if a field is missing.
 func tryToLoadMemberListConfig(path string, logger log.Logger) (*memberlist.Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -398,33 +413,36 @@ func tryToLoadMemberListConfig(path string, logger log.Logger) (*memberlist.Conf
 	if err := json.Unmarshal(data, &fc); err != nil {
 		return nil, fmt.Errorf("parsing memberlist config file %s: %w", path, err)
 	}
+	if missing := fc.missingFields(); len(missing) > 0 {
+		return nil, fmt.Errorf("memberlist config file %s is missing required fields: %s", path, strings.Join(missing, ", "))
+	}
 
 	cfg := memberlist.DefaultLANConfig()
-	cfg.IndirectChecks = fc.IndirectChecks
-	cfg.RetransmitMult = fc.RetransmitMult
-	cfg.SuspicionMult = fc.SuspicionMult
-	cfg.SuspicionMaxTimeoutMult = fc.SuspicionMaxTimeoutMult
-	cfg.GossipNodes = fc.GossipNodes
-	cfg.AwarenessMaxMultiplier = fc.AwarenessMaxMultiplier
-	cfg.HandoffQueueDepth = fc.HandoffQueueDepth
-	cfg.UDPBufferSize = fc.UDPBufferSize
-	cfg.DisableTcpPings = fc.DisableTcpPings
-	cfg.GossipVerifyIncoming = fc.GossipVerifyIncoming
-	cfg.GossipVerifyOutgoing = fc.GossipVerifyOutgoing
-	cfg.EnableCompression = fc.EnableCompression
+	cfg.IndirectChecks = *fc.IndirectChecks
+	cfg.RetransmitMult = *fc.RetransmitMult
+	cfg.SuspicionMult = *fc.SuspicionMult
+	cfg.SuspicionMaxTimeoutMult = *fc.SuspicionMaxTimeoutMult
+	cfg.GossipNodes = *fc.GossipNodes
+	cfg.AwarenessMaxMultiplier = *fc.AwarenessMaxMultiplier
+	cfg.HandoffQueueDepth = *fc.HandoffQueueDepth
+	cfg.UDPBufferSize = *fc.UDPBufferSize
+	cfg.DisableTcpPings = *fc.DisableTcpPings
+	cfg.GossipVerifyIncoming = *fc.GossipVerifyIncoming
+	cfg.GossipVerifyOutgoing = *fc.GossipVerifyOutgoing
+	cfg.EnableCompression = *fc.EnableCompression
 
 	for _, item := range []struct {
 		dst *time.Duration
 		src string
 		key string
 	}{
-		{&cfg.TCPTimeout, fc.TCPTimeout, "TCPTimeout"},
-		{&cfg.PushPullInterval, fc.PushPullInterval, "PushPullInterval"},
-		{&cfg.ProbeTimeout, fc.ProbeTimeout, "ProbeTimeout"},
-		{&cfg.ProbeInterval, fc.ProbeInterval, "ProbeInterval"},
-		{&cfg.GossipInterval, fc.GossipInterval, "GossipInterval"},
-		{&cfg.GossipToTheDeadTime, fc.GossipToTheDeadTime, "GossipToTheDeadTime"},
-		{&cfg.QueueCheckInterval, fc.QueueCheckInterval, "QueueCheckInterval"},
+		{&cfg.TCPTimeout, *fc.TCPTimeout, "TCPTimeout"},
+		{&cfg.PushPullInterval, *fc.PushPullInterval, "PushPullInterval"},
+		{&cfg.ProbeTimeout, *fc.ProbeTimeout, "ProbeTimeout"},
+		{&cfg.ProbeInterval, *fc.ProbeInterval, "ProbeInterval"},
+		{&cfg.GossipInterval, *fc.GossipInterval, "GossipInterval"},
+		{&cfg.GossipToTheDeadTime, *fc.GossipToTheDeadTime, "GossipToTheDeadTime"},
+		{&cfg.QueueCheckInterval, *fc.QueueCheckInterval, "QueueCheckInterval"},
 	} {
 		d, err := time.ParseDuration(item.src)
 		if err != nil {
