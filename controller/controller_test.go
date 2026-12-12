@@ -878,6 +878,64 @@ func TestControllerMutation(t *testing.T) {
 			},
 		},
 		{
+			desc: "keep the single IP from dualstack pool with PreferDualStack policy and single stack clusterip",
+			in: &v1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{
+						AnnotationAddressPool: "pool5",
+					},
+				},
+				Spec: v1.ServiceSpec{
+					Type:           "LoadBalancer",
+					ClusterIPs:     []string{"1.2.3.4"},
+					IPFamilyPolicy: &IPFamilyPolicyPreferDualStack,
+				},
+				Status: statusAssigned([]string{"1.2.3.0"}),
+			},
+			want: &v1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{
+						AnnotationAddressPool: "pool5",
+					},
+				},
+				Spec: v1.ServiceSpec{
+					Type:           "LoadBalancer",
+					ClusterIPs:     []string{"1.2.3.4"},
+					IPFamilyPolicy: &IPFamilyPolicyPreferDualStack,
+				},
+				Status: statusAssigned([]string{"1.2.3.0"}),
+			},
+		},
+		{
+			desc: "add the other family to a single IP from dualstack pool with PreferDualStack policy and dual stack clusterips",
+			in: &v1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{
+						AnnotationAddressPool: "pool5",
+					},
+				},
+				Spec: v1.ServiceSpec{
+					Type:           "LoadBalancer",
+					ClusterIPs:     []string{"1.2.3.4", "3000::1"},
+					IPFamilyPolicy: &IPFamilyPolicyPreferDualStack,
+				},
+				Status: statusAssigned([]string{"1.2.3.0"}),
+			},
+			want: &v1.Service{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{
+						AnnotationAddressPool: "pool5",
+					},
+				},
+				Spec: v1.ServiceSpec{
+					Type:           "LoadBalancer",
+					ClusterIPs:     []string{"1.2.3.4", "3000::1"},
+					IPFamilyPolicy: &IPFamilyPolicyPreferDualStack,
+				},
+				Status: statusAssigned([]string{"1.2.3.0", "1000::"}),
+			},
+		},
+		{
 			desc: "request IPs from dualstack pool with RequireDualStack policy but single stack clusterip",
 			in: &v1.Service{
 				ObjectMeta: metav1.ObjectMeta{
@@ -1598,5 +1656,34 @@ func TestControllerDualStackConfig(t *testing.T) {
 	wantSvc.Status = statusAssigned([]string{"1.2.3.0", "1000::"})
 	if diff := diffService(wantSvc, gotSvc); diff != "" {
 		t.Errorf("SetBalancer produced unexpected mutation (-want +got)\n%s", diff)
+	}
+}
+
+func TestControllerNoConfigClearsIP(t *testing.T) {
+	k := &testK8S{t: t}
+	c := &controller{
+		ips:    allocator.New(noopCallback),
+		client: k,
+	}
+
+	l := log.NewNopLogger()
+	svc := &v1.Service{
+		Spec: v1.ServiceSpec{
+			Type:       "LoadBalancer",
+			ClusterIPs: []string{"1.2.3.4"},
+		},
+		Status: statusAssigned([]string{"10.20.30.40"}),
+	}
+
+	// No pools have been set: no config means no pools, so the IP is removed.
+	if got := c.SetBalancer(l, "test", svc, []discovery.EndpointSlice{}); got != controllers.SyncStateErrorNoRetry {
+		t.Fatalf("SetBalancer returned %v, want %v", got, controllers.SyncStateErrorNoRetry)
+	}
+
+	gotSvc := k.gotService(svc)
+	wantSvc := svc.DeepCopy()
+	wantSvc.Status = v1.ServiceStatus{}
+	if diff := diffService(wantSvc, gotSvc); diff != "" {
+		t.Errorf("SetBalancer with no configuration did not clear the IP (-want +got)\n%s", diff)
 	}
 }
