@@ -2440,3 +2440,125 @@ func validateCounters(c PoolCounters, avIPv4, avIPv6, asIPv4, asIPv6 int64) erro
 	}
 	return nil
 }
+
+func TestNamespaceRestrictedPoolWithNoMatchingNamespace(t *testing.T) {
+	// A pool restricted by namespaceSelectors whose selectors currently match
+	// no namespace resolves to an empty namespace set, and must not become
+	// usable from every namespace.
+	pools := &config.Pools{
+		ByName: map[string]*config.Pool{
+			"unmatched-ns": {
+				Name:       "unmatched-ns",
+				AutoAssign: true,
+				CIDR:       []*net.IPNet{ipnet("1.2.3.0/31")},
+				ServiceAllocations: &config.ServiceAllocation{
+					Namespaces:         sets.Set[string]{},
+					NamespaceSelectors: []labels.Selector{selector("env=prod")},
+				},
+			},
+			"unmatched-ns-with-svc-selector": {
+				Name:       "unmatched-ns-with-svc-selector",
+				AutoAssign: true,
+				CIDR:       []*net.IPNet{ipnet("1.2.4.0/31")},
+				ServiceAllocations: &config.ServiceAllocation{
+					Namespaces:         sets.Set[string]{},
+					NamespaceSelectors: []labels.Selector{selector("env=prod")},
+					ServiceSelectors:   []labels.Selector{selector("team=metallb")},
+				},
+			},
+			"matched-ns": {
+				Name:       "matched-ns",
+				AutoAssign: true,
+				CIDR:       []*net.IPNet{ipnet("1.2.5.0/31")},
+				ServiceAllocations: &config.ServiceAllocation{
+					Namespaces:         sets.New("test-ns"),
+					NamespaceSelectors: []labels.Selector{selector("env=dev")},
+				},
+			},
+		},
+		ByNamespace:       map[string][]string{"test-ns": {"matched-ns"}},
+		ByServiceSelector: []string{"unmatched-ns-with-svc-selector"},
+	}
+
+	svcInNs := func(labelsMap map[string]string) *v1.Service {
+		return &v1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: "svc", Namespace: "test-ns", Labels: labelsMap},
+			Spec: v1.ServiceSpec{
+				Type:  v1.ServiceTypeLoadBalancer,
+				Ports: []v1.ServicePort{{Protocol: v1.ProtocolTCP, Port: 80}},
+			},
+		}
+	}
+	ports := []Port{{Proto: "tcp", Port: 80}}
+
+	tests := []struct {
+		desc     string
+		pool     string
+		svc      *v1.Service
+		wantErr  bool
+		wantPool string
+	}{
+		{
+			desc:    "explicit pool request on a pool with no matching namespace",
+			pool:    "unmatched-ns",
+			svc:     svcInNs(nil),
+			wantErr: true,
+		},
+		{
+			desc:    "explicit pool request on a pool with no matching namespace and a matching service selector",
+			pool:    "unmatched-ns-with-svc-selector",
+			svc:     svcInNs(map[string]string{"team": "metallb"}),
+			wantErr: true,
+		},
+		{
+			desc:     "explicit pool request on a pool with a matching namespace",
+			pool:     "matched-ns",
+			svc:      svcInNs(nil),
+			wantPool: "matched-ns",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.desc, func(t *testing.T) {
+			alloc := New(noopCallback)
+			alloc.SetPools(pools)
+
+			ips, err := alloc.AllocateFromPool("test-ns/svc", test.svc, ipfamily.IPv4, test.pool, ports, "", "")
+			if test.wantErr {
+				if err == nil {
+					t.Fatalf("AllocateFromPool(%q) assigned %v, want an error", test.pool, ips)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("AllocateFromPool(%q): %s", test.pool, err)
+			}
+			if got := alloc.Pool("test-ns/svc"); got != test.wantPool {
+				t.Fatalf("AllocateFromPool(%q) allocated from pool %q, want %q", test.pool, got, test.wantPool)
+			}
+		})
+	}
+
+	t.Run("specific IP from a pool with no matching namespace", func(t *testing.T) {
+		alloc := New(noopCallback)
+		alloc.SetPools(pools)
+
+		if err := alloc.Assign("test-ns/svc", svcInNs(nil), []net.IP{net.ParseIP("1.2.3.0")}, ports, "", ""); err == nil {
+			t.Fatal("Assign of an IP from a pool with no matching namespace succeeded, want an error")
+		}
+	})
+
+	t.Run("auto assign skips a pool with no matching namespace", func(t *testing.T) {
+		alloc := New(noopCallback)
+		alloc.SetPools(pools)
+
+		svc := svcInNs(map[string]string{"team": "metallb"})
+		ips, err := alloc.Allocate("test-ns/svc", svc, ipfamily.IPv4, ports, "", "")
+		if err != nil {
+			t.Fatalf("Allocate: %s", err)
+		}
+		if got := alloc.Pool("test-ns/svc"); got != "matched-ns" {
+			t.Fatalf("Allocate assigned %v from pool %q, want pool %q", ips, got, "matched-ns")
+		}
+	})
+}

@@ -540,7 +540,8 @@ func (a *Allocator) pinnedPoolsForService(svc *v1.Service) []*config.Pool {
 }
 
 func (a *Allocator) isPoolCompatibleWithService(p *config.Pool, svc *v1.Service) bool {
-	if p.ServiceAllocations != nil && p.ServiceAllocations.Namespaces.Len() > 0 &&
+	if p.ServiceAllocations != nil &&
+		(p.ServiceAllocations.Namespaces.Len() > 0 || len(p.ServiceAllocations.NamespaceSelectors) > 0) &&
 		!p.ServiceAllocations.Namespaces.Has(svc.Namespace) {
 		return false
 	}

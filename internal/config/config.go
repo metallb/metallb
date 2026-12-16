@@ -185,8 +185,15 @@ type Pool struct {
 type ServiceAllocation struct {
 	// The priority of ip pool for a given service allocation.
 	Priority int
-	// Set of namespaces on which ip pool can be attached.
+	// Set of namespaces on which ip pool can be attached. It is the union of
+	// the namespaces listed explicitly and those matched by NamespaceSelectors
+	// at the time the config was parsed, so it may be empty while the pool is
+	// still restricted to a set of namespaces.
 	Namespaces sets.Set[string]
+	// Namespace selectors the ip pool is restricted to, kept so that a pool
+	// whose selectors currently match no namespace is still recognized as
+	// namespace restricted.
+	NamespaceSelectors []labels.Selector
 	// Service selectors to select service for which ip pool can be used
 	// for ip allocation.
 	ServiceSelectors []labels.Selector
@@ -614,6 +621,7 @@ func addressPoolServiceAllocationsFromCR(p metallbv1beta1.IPAddressPool, namespa
 		if err != nil {
 			return nil, errors.Join(err, fmt.Errorf("invalid namespace label selector %v in ip pool %s", &p.Spec.AllocateTo.NamespaceSelectors[i], p.Name))
 		}
+		serviceAllocations.NamespaceSelectors = append(serviceAllocations.NamespaceSelectors, l)
 		for _, ns := range namespaces {
 			nsLabels := labels.Set(ns.Labels)
 			if l.Matches(nsLabels) {
