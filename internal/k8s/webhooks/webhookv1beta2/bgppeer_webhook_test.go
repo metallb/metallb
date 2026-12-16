@@ -209,3 +209,35 @@ func TestValidateBGPPeerPassesNodesToValidator(t *testing.T) {
 		}
 	})
 }
+
+func TestCleartextPasswordWarnings(t *testing.T) {
+	tests := []struct {
+		desc     string
+		spec     v1beta2.BGPPeerSpec
+		expected []string
+	}{
+		{
+			desc:     "cleartext password",
+			spec:     v1beta2.BGPPeerSpec{Password: "password"},
+			expected: []string{cleartextPasswordWarning},
+		},
+		{
+			desc: "password from a secret",
+			spec: v1beta2.BGPPeerSpec{
+				PasswordSecret: corev1.SecretReference{Name: "bgp-secret", Namespace: testNamespace},
+			},
+		},
+		{
+			desc: "no password",
+			spec: v1beta2.BGPPeerSpec{},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.desc, func(t *testing.T) {
+			got := cleartextPasswordWarnings(&v1beta2.BGPPeer{Spec: test.spec})
+			if !cmp.Equal(test.expected, got) {
+				t.Fatalf("unexpected warnings: %s", cmp.Diff(test.expected, got))
+			}
+		})
+	}
+}
