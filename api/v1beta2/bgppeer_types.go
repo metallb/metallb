@@ -103,7 +103,12 @@ type BGPPeerSpec struct {
 	// +optional
 	NodeSelectors []metav1.LabelSelector `json:"nodeSelectors,omitempty"`
 
-	// Authentication password for routers enforcing TCP MD5 authenticated sessions
+	// Authentication password for routers enforcing TCP MD5 authenticated sessions.
+	// The value is stored in cleartext in the BGPPeer and is readable by anyone
+	// who can read the resource.
+	//
+	// Deprecated: Use passwordSecret instead. This field will be removed in a future release.
+	//
 	// +optional
 	Password string `json:"password,omitempty"`
 

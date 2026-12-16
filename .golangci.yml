@@ -56,6 +56,10 @@ linters:
       - linters:
           - staticcheck
         path: api
+      # BGPPeer's Password is deprecated but still supported for backward compatibility.
+      - linters:
+          - staticcheck
+        text: 'SA1019: .*\.Password is deprecated: Use passwordSecret instead'
     paths:
       - third_party$
       - builtin$
