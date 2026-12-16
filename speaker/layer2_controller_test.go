@@ -20,6 +20,7 @@ import (
 	discovery "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/ptr"
 )
@@ -2949,5 +2950,58 @@ func TestLayer2SetBalancerRetriesWhenNoInterfacesAreKnown(t *testing.T) {
 				t.Fatal("SetBalancer reported announceFailed before the node's interfaces were known")
 			}
 		})
+	}
+}
+
+func TestLayer2WithdrawsWhenInterfacesNoLongerMatch(t *testing.T) {
+	announcer, err := layer2.New(logger, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use loopback so this test never advertises on a real network.
+	ifs := announcer.GetInterfaces()
+	if !slices.Contains(ifs, "lo") && !slices.Contains(ifs, "lo0") {
+		t.Skip("no loopback interface")
+	}
+	c := mockNewController(nil, &MockProtocol{shouldAnnounce: true}, t)
+	nodes := map[string]bool{c.myNode: true}
+	c.protocolHandlers[config.Layer2] = &layer2Controller{
+		announcer:      announcer,
+		myNode:         c.myNode,
+		sList:          &fakeSpeakerList{speakers: nodes},
+		onStatusChange: func(types.NamespacedName) {},
+	}
+	ad := &config.L2Advertisement{Nodes: nodes, Interfaces: []string{"lo", "lo0"}}
+	c.config = &config.Config{Pools: &config.Pools{ByName: map[string]*config.Pool{
+		"default": {CIDR: []*net.IPNet{ipnet("192.0.2.0/24")}, L2Advertisements: []*config.L2Advertisement{ad}},
+	}}}
+	svc := &v1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "web"},
+		Spec:       v1.ServiceSpec{Type: v1.ServiceTypeLoadBalancer},
+		Status:     statusAssigned("192.0.2.1"),
+	}
+	const name = "default/web"
+	eps := []discovery.EndpointSlice{{Endpoints: []discovery.Endpoint{{Addresses: []string{"10.0.0.1"}}}}}
+	if c.SetBalancer(logger, name, svc, eps) != controllers.SyncStateSuccess || !announcer.AnnounceName(name) {
+		t.Fatal("expected initial L2 announcement")
+	}
+
+	ad.Interfaces = []string{"missing-interface"}
+	if c.SetBalancer(logger, name, svc, eps) != controllers.SyncStateSuccess {
+		t.Fatal("a known interface mismatch should not trigger retries")
+	}
+	if !c.client.(*testK8S).loggedWarning {
+		t.Error("expected an announceFailed warning")
+	}
+	if announcer.AnnounceName(name) || c.announced[config.Layer2][name] {
+		t.Error("L2 announcement survived a change to non-matching interfaces")
+	}
+	if !c.announced[config.BGP][name] {
+		t.Error("interface change withdrew the BGP announcement")
+	}
+
+	ad.Interfaces = []string{"lo", "lo0"}
+	if c.SetBalancer(logger, name, svc, eps) != controllers.SyncStateSuccess || !announcer.AnnounceName(name) {
+		t.Fatal("L2 announcement did not resume when the interfaces matched again")
 	}
 }
