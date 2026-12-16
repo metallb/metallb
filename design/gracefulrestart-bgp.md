@@ -1,6 +1,6 @@
 # BGP Graceful Restart
 
-This is not a design document but extra documenation for therefore
+This is not a design document but extra documentation for therefore
 Graceful Restart feature.
 
 ### Introduction
@@ -135,7 +135,7 @@ Plane](https://datatracker.ietf.org/doc/html/rfc5882#section-4.3.2),
    Graceful Restart cannot coexist).
 
 and therefore GR and BFD can work together, and the helper router should
-ignore the BFD messages during GR timer (during the green box bellow).
+ignore the BFD messages during GR timer (during the green box below).
 
 
 {{<mermaid align="center">}}
