@@ -295,6 +295,7 @@ func main() {
 	}
 	ctrl.client = client
 	ctrl.protocolHandlers[config.BGP].SetEventCallback(client.BGPEventCallback)
+	ctrl.protocolHandlers[config.Layer2].SetEventCallback(func(interface{}) { client.ForceSync() })
 
 	sList.Start(client)
 	defer sList.Stop()

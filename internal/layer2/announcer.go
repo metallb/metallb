@@ -15,6 +15,7 @@ import (
 	"github.com/go-kit/log"
 	"github.com/go-kit/log/level"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/sets"
 )
 
 // arpResponder is the subset of *arpClient behavior the Announce
@@ -45,6 +46,9 @@ type Announce struct {
 	ndps           map[int]ndpResponder
 	ips            map[string][]IPAdvertisement // svcName -> IPAdvertisements
 	ipRefcnt       map[string]int               // ip.String() -> number of uses
+
+	watchedInterfaces sets.Set[string]
+	onInterfaceChange func()
 
 	// This channel can block - do not write to it while holding the mutex
 	// to avoid deadlocking.
@@ -87,6 +91,15 @@ func (a *Announce) interfaceScan() {
 	}
 }
 
+// WatchInterfaces replaces the list of interfaces whose arrival or removal
+// requires the speaker to reconsider its announcements.
+func (a *Announce) WatchInterfaces(names sets.Set[string], notify func()) {
+	a.Lock()
+	defer a.Unlock()
+	a.watchedInterfaces = names.Clone()
+	a.onInterfaceChange = notify
+}
+
 func (a *Announce) updateInterfaces() {
 	ifs, err := net.Interfaces()
 	if err != nil {
@@ -94,9 +107,30 @@ func (a *Announce) updateInterfaces() {
 		return
 	}
 
-	a.Lock()
-	defer a.Unlock()
+	a.syncInterfaces(ifs)
+}
 
+func (a *Announce) syncInterfaces(ifs []net.Interface) {
+	a.Lock()
+	previous := a.nodeInterfaces
+	a.updateResponders(ifs)
+	current, watched, notify := a.nodeInterfaces, a.watchedInterfaces, a.onInterfaceChange
+	a.Unlock()
+
+	// Reconciliation reads the interface list, so notify outside the lock.
+	if notify == nil || slices.Equal(previous, current) {
+		return
+	}
+	for name := range watched {
+		if slices.Contains(previous, name) != slices.Contains(current, name) {
+			notify()
+			return
+		}
+	}
+}
+
+// updateResponders runs with the announcer locked.
+func (a *Announce) updateResponders(ifs []net.Interface) {
 	keepARP, keepNDP := map[int]bool{}, map[int]bool{}
 	curIfs := make([]string, 0, len(ifs))
 	for _, intf := range ifs {

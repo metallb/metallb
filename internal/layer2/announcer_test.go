@@ -4,6 +4,7 @@ package layer2
 
 import (
 	"net"
+	"reflect"
 	"testing"
 
 	"github.com/go-kit/log"
@@ -288,5 +289,30 @@ func TestNewListsInterfacesBeforeReturning(t *testing.T) {
 
 	if got := announce.GetInterfaces(); len(got) == 0 {
 		t.Fatal("GetInterfaces() is empty right after New(), want the node's interfaces")
+	}
+}
+
+func TestWatchInterfaces(t *testing.T) {
+	// Leave the interfaces down so the scanner never opens a responder.
+	eth0 := net.Interface{Name: "eth0"}
+	eth1 := net.Interface{Name: "eth1"}
+	other := net.Interface{Name: "other"}
+	a := &Announce{logger: log.NewNopLogger()}
+	a.syncInterfaces([]net.Interface{eth0, eth1})
+	var changes [][]string
+	a.WatchInterfaces(sets.New("eth1"), func() {
+		changes = append(changes, a.GetInterfaces())
+	})
+
+	a.syncInterfaces([]net.Interface{eth1, eth0, other})
+	a.syncInterfaces([]net.Interface{eth0})
+	a.syncInterfaces([]net.Interface{eth0})
+	a.syncInterfaces([]net.Interface{eth0, eth1})
+	a.WatchInterfaces(sets.New("other"), func() { t.Error("old watch still active") })
+	a.syncInterfaces([]net.Interface{eth0})
+
+	want := [][]string{{"eth0"}, {"eth0", "eth1"}}
+	if !reflect.DeepEqual(changes, want) {
+		t.Fatalf("interface notifications = %v, want %v", changes, want)
 	}
 }
