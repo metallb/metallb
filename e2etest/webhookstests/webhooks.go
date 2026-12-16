@@ -19,11 +19,13 @@ limitations under the License.
 package webhookstests
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 
 	"go.universe.tf/e2etest/pkg/config"
 	"go.universe.tf/e2etest/pkg/k8s"
+	"go.universe.tf/e2etest/pkg/k8sclient"
 	"go.universe.tf/e2etest/pkg/metallb"
 
 	"github.com/onsi/ginkgo/v2"
@@ -34,6 +36,7 @@ import (
 	metallbv1beta2 "go.universe.tf/metallb/api/v1beta2"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -209,6 +212,60 @@ var _ = ginkgo.Describe("Webhooks", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("invalid BGPPeer address"))
 		})
+
+		ginkgo.DescribeTable("Cleartext BGPPeer password", func(spec metallbv1beta2.BGPPeerSpec, shouldWarn bool) {
+			warnings := &bytes.Buffer{}
+			restConfig := k8sclient.RestConfig()
+			restConfig.WarningHandler = rest.NewWarningWriter(warnings, rest.WarningWriterOptions{})
+			updater, err := config.UpdaterForCRs(restConfig, metallb.Namespace)
+			Expect(err).NotTo(HaveOccurred())
+
+			spec.Address = "10.200.200.1"
+			spec.ASN = 64500
+			spec.MyASN = 1000
+			resources := config.Resources{
+				Peers: []metallbv1beta2.BGPPeer{
+					{
+						ObjectMeta: metav1.ObjectMeta{
+							Name: "webhooks-test",
+						},
+						Spec: spec,
+					},
+				},
+			}
+
+			checkWarnings := func() {
+				deprecation := ContainSubstring("password is deprecated")
+				if shouldWarn {
+					Expect(warnings.String()).To(deprecation)
+					return
+				}
+				Expect(warnings.String()).NotTo(deprecation)
+			}
+
+			ginkgo.By("Creating BGPPeer")
+			err = updater.Update(resources)
+			Expect(err).NotTo(HaveOccurred())
+			checkWarnings()
+
+			ginkgo.By("Updating BGPPeer")
+			warnings.Reset()
+			resources.Peers[0].Spec.EBGPMultiHop = true
+			err = updater.Update(resources)
+			Expect(err).NotTo(HaveOccurred())
+			checkWarnings()
+		},
+			ginkgo.Entry("Should warn when the password is set in cleartext",
+				metallbv1beta2.BGPPeerSpec{Password: "password"},
+				true,
+			),
+			ginkgo.Entry("Should not warn when the password comes from a secret",
+				metallbv1beta2.BGPPeerSpec{
+					PasswordSecret: corev1.SecretReference{Name: "nonexisting"},
+				},
+				false,
+			),
+		)
 
 		ginkgo.It("FRR - Should reject two BGPPeers with the same address and overlapping nodeSelectors", func() {
 			ginkgo.By("Listing cluster nodes")
