@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -384,7 +385,13 @@ func New(cfg *Config) (*Client, error) {
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		return nil, errors.Join(err, errors.New("failed to set up health check"))
 	}
-	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
+
+	ready := healthz.Ping
+	registered := make(chan struct{})
+	if cfg.EnableWebhook {
+		ready = webhookReadiness(registered, mgrOpts.WebhookServer.StartedChecker())
+	}
+	if err := mgr.AddReadyzCheck("readyz", ready); err != nil {
 		return nil, errors.Join(err, errors.New("failed to set up ready check"))
 	}
 
@@ -395,7 +402,9 @@ func New(cfg *Config) (*Client, error) {
 			err := enableWebhook(c.mgr, cfg.ValidateConfig, cfg.Namespace, cfg.Logger)
 			if err != nil {
 				level.Error(l).Log("error", err, "unable to create", "webhooks")
+				return
 			}
+			close(registered)
 		}
 	}(c.logger)
 
@@ -409,6 +418,17 @@ func New(cfg *Config) (*Client, error) {
 	}
 
 	return c, nil
+}
+
+func webhookReadiness(registered <-chan struct{}, started healthz.Checker) healthz.Checker {
+	return func(req *http.Request) error {
+		select {
+		case <-registered:
+			return started(req)
+		default:
+			return errors.New("webhooks not yet registered")
+		}
+	}
 }
 
 // CreateMlSecret create the memberlist secret.
