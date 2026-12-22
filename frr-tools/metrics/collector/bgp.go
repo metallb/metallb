@@ -4,6 +4,7 @@ package collector
 
 import (
 	"fmt"
+	"net"
 
 	"github.com/go-kit/log"
 	"github.com/go-kit/log/level"
@@ -149,7 +150,15 @@ func updateNeighborsMetrics(ch chan<- prometheus.Metric, neighbors map[string][]
 			if !n.Connected {
 				sessionUp = 0
 			}
-			peerLabel := fmt.Sprintf("%s:%d", n.IP.String(), n.Port)
+			// A numbered session is keyed by its peer address, so keep the
+			// existing address:port label. An unnumbered session is keyed by
+			// its interface name and its foreign port flips to -1 when the
+			// session drops, which would split one peer across two series, so
+			// use the interface name on its own.
+			peerLabel := n.ID
+			if net.ParseIP(n.ID) != nil {
+				peerLabel = fmt.Sprintf("%s:%d", n.ID, n.Port)
+			}
 
 			ch <- prometheus.MustNewConstMetric(sessionUpDesc, prometheus.GaugeValue, float64(sessionUp), peerLabel, vrf)
 			ch <- prometheus.MustNewConstMetric(prefixesDesc, prometheus.GaugeValue, float64(n.PrefixSent), peerLabel, vrf)
