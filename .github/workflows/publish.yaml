@@ -107,8 +107,8 @@ jobs:
           cache-to: type=gha,mode=max
           push: true
           build-args: |
-            GIT_BRANCH: ${{ github.ref_name }}
-            GIT_COMMIT: ${{ github.sha }}
+            GIT_BRANCH=${{ github.ref_name }}
+            GIT_COMMIT=${{ github.sha }}
 
       - name: Cosign sign tags
         run: cosign sign --yes ${TAGS}
