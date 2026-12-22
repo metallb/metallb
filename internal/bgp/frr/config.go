@@ -287,6 +287,27 @@ var reloadConfig = func() error {
 	return nil
 }
 
+// configToDump returns a copy of the configuration with the neighbors'
+// passwords retracted, so that it can be logged.
+func configToDump(config *frrConfig) *frrConfig {
+	if config == nil {
+		return nil
+	}
+	toDump := *config
+	toDump.Routers = make([]*routerConfig, len(config.Routers))
+	for i, r := range config.Routers {
+		router := *r
+		router.Neighbors = make([]*neighborConfig, len(r.Neighbors))
+		for j, n := range r.Neighbors {
+			neighbor := *n
+			neighbor.Password = "<retracted>"
+			router.Neighbors[j] = &neighbor
+		}
+		toDump.Routers[i] = &router
+	}
+	return &toDump
+}
+
 // generateAndReloadConfigFile takes a 'struct frrConfig' and, using a template,
 // generates and writes a valid FRR configuration file. If this completes
 // successfully it will also force FRR to reload that configuration file.
@@ -298,18 +319,18 @@ func generateAndReloadConfigFile(config *frrConfig, l log.Logger) error {
 
 	configString, err := templateConfig(config)
 	if err != nil {
-		level.Error(l).Log("op", "reload", "error", err, "cause", "template", "config", config)
+		level.Error(l).Log("op", "reload", "error", err, "cause", "template", "config", configToDump(config))
 		return err
 	}
 	err = writeConfig(configString, filename)
 	if err != nil {
-		level.Error(l).Log("op", "reload", "error", err, "cause", "writeConfig", "config", config)
+		level.Error(l).Log("op", "reload", "error", err, "cause", "writeConfig", "config", configToDump(config))
 		return err
 	}
 
 	err = reloadConfig()
 	if err != nil {
-		level.Error(l).Log("op", "reload", "error", err, "cause", "reload", "config", config)
+		level.Error(l).Log("op", "reload", "error", err, "cause", "reload", "config", configToDump(config))
 		return err
 	}
 	return nil
