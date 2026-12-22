@@ -620,7 +620,7 @@ func sharingOK(existing, new *key) error {
 		return fmt.Errorf("sharing key %q does not match existing sharing key %q", new.sharing, existing.sharing)
 	}
 	if existing.backend != new.backend {
-		return fmt.Errorf("backend key %q does not match existing sharing key %q", new.backend, existing.backend)
+		return fmt.Errorf("backend key %q does not match existing backend key %q", new.backend, existing.backend)
 	}
 	return nil
 }
