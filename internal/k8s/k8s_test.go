@@ -3,8 +3,35 @@
 package k8s
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
+
+func TestWebhookReadiness(t *testing.T) {
+	registered := make(chan struct{})
+	var listenerErr error
+	ready := webhookReadiness(registered, func(*http.Request) error {
+		return listenerErr
+	})
+	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+
+	if ready(req) == nil {
+		t.Fatal("ready before all webhook handlers were registered")
+	}
+
+	listenerErr = errors.New("connection refused")
+	close(registered)
+	if ready(req) == nil {
+		t.Fatal("ready while the webhook server was unreachable")
+	}
+
+	listenerErr = nil
+	if err := ready(req); err != nil {
+		t.Fatalf("expected ready with registered handlers and a reachable server: %v", err)
+	}
+}
 
 func TestDefaultHealthProbePort(t *testing.T) {
 	if DefaultHealthProbePort <= 0 {
