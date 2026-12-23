@@ -106,7 +106,7 @@ var _ = ginkgo.Describe("L2", func() {
 				Expect(err).NotTo(HaveOccurred())
 
 				Eventually(func() string {
-					node, err := nodeForService(svc, allNodes.Items)
+					node, err := nodeForService(svc, allNodes.Items, executor.Host)
 					if err != nil {
 						return ""
 					}
@@ -170,7 +170,7 @@ var _ = ginkgo.Describe("L2", func() {
 			ginkgo.By("checking connectivity to its external VIP")
 
 			Eventually(func() string {
-				node, err := nodeForService(svc, allNodes.Items)
+				node, err := nodeForService(svc, allNodes.Items, executor.Host)
 				if err != nil {
 					return err.Error()
 				}
@@ -226,7 +226,7 @@ var _ = ginkgo.Describe("L2", func() {
 			ginkgo.By(fmt.Sprintf("Validating service IP advertised by %s", nodeToLabel.Name))
 
 			Eventually(func() string {
-				node, err := nodeForService(svc, allNodes.Items)
+				node, err := nodeForService(svc, allNodes.Items, executor.Host)
 				if err != nil {
 					return err.Error()
 				}
