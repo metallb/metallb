@@ -17,6 +17,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -42,15 +43,25 @@ const (
 	deprecatedAnnotationAllowSharedIP = "metallb.universe.tf/allow-shared-ip"
 )
 
+var errNoMatchingInterfaces = errors.New("no matching interfaces for L2 announcement")
+
 type layer2Controller struct {
 	announcer       *layer2.Announce
 	myNode          string
 	ignoreExcludeLB bool
 	sList           SpeakerList
 	onStatusChange  func(types.NamespacedName)
+	forceSync       func()
 }
 
-func (c *layer2Controller) SetConfig(log.Logger, *config.Config) error {
+func (c *layer2Controller) SetConfig(_ log.Logger, cfg *config.Config) error {
+	interfaces := sets.New[string]()
+	for _, pool := range cfg.Pools.ByName {
+		for _, ad := range l2AdsForNode(pool.L2Advertisements, c.myNode) {
+			interfaces.Insert(ad.Interfaces...)
+		}
+	}
+	c.announcer.WatchInterfaces(interfaces, c.forceSync)
 	return nil
 }
 
@@ -141,7 +152,7 @@ func (c *layer2Controller) SetBalancer(l log.Logger, name string, lbIPs []net.IP
 		// giving up on it until it changes.
 		return fmt.Errorf("no network interfaces known yet, cannot announce %s", name)
 	}
-	updateStatus := false
+	announced := false
 	allAdsForService := l2AdsForService(pool.L2Advertisements, svc)
 	myAdsForService := l2AdsForNode(allAdsForService, c.myNode)
 	for _, lbIP := range lbIPs {
@@ -153,11 +164,12 @@ func (c *layer2Controller) SetBalancer(l log.Logger, name string, lbIPs []net.IP
 			continue
 		}
 		c.announcer.SetBalancer(name, ipAdv)
-		updateStatus = true
+		announced = true
 	}
-	if updateStatus {
-		c.onStatusChange(types.NamespacedName{Name: svc.Name, Namespace: svc.Namespace})
+	if !announced {
+		return errNoMatchingInterfaces
 	}
+	c.onStatusChange(types.NamespacedName{Name: svc.Name, Namespace: svc.Namespace})
 	return nil
 }
 
@@ -185,7 +197,7 @@ func (c *layer2Controller) SetNode(l log.Logger, n *v1.Node) error {
 }
 
 func (c *layer2Controller) SetEventCallback(callback func(interface{})) {
-	// Do nothing
+	c.forceSync = func() { callback(nil) }
 }
 
 // sortL2Candidates orders the candidate nodes deterministically across the

@@ -15,6 +15,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"math"
@@ -294,6 +295,7 @@ func main() {
 	}
 	ctrl.client = client
 	ctrl.protocolHandlers[config.BGP].SetEventCallback(client.BGPEventCallback)
+	ctrl.protocolHandlers[config.Layer2].SetEventCallback(func(interface{}) { client.ForceSync() })
 
 	sList.Start(client)
 	defer sList.Stop()
@@ -486,6 +488,11 @@ func (c *controller) handleService(l log.Logger,
 	}
 
 	if err := handler.SetBalancer(l, name, lbIPs, pool, c.client, svc); err != nil {
+		// A selector change can leave the elected speaker without a matching
+		// interface. Withdraw any previous advertisement for this protocol.
+		if errors.Is(err, errNoMatchingInterfaces) {
+			return c.deleteBalancerProtocol(l, protocol, name, "noMatchingInterfaces")
+		}
 		level.Error(l).Log("op", "setBalancer", "error", err, "msg", "failed to announce service")
 		return controllers.SyncStateError
 	}
