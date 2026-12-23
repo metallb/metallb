@@ -6,11 +6,17 @@ import sys
 import tempfile
 import time
 from functools import cache
+from shlex import quote
 from typing import Optional
 
 import semver
 import yaml
 import jinja2
+
+try:
+    import tomllib
+except ImportError:
+    import tomli as tomllib
 
 try:
     from urllib.request import urlopen
@@ -1191,6 +1197,34 @@ def helmdocs(ctx, env="container"):
         run(cmd)
     else:
         raise Exit(message="Unsupported helm-docs environment: {}".format(env))
+
+
+@task
+def preview_site(ctx):
+    """Preview the MetalLB documentation with the Hugo version used by Netlify."""
+    root = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(root, "netlify.toml"), "rb") as config:
+        version = tomllib.load(config)["build"]["environment"]["HUGO_VERSION"]
+
+    local_hugo = os.path.join(build_path, "bin", "hugo")
+    for hugo in (shutil.which("hugo"), local_hugo):
+        if not hugo or not os.access(hugo, os.X_OK):
+            continue
+        result = ctx.run(f"{quote(hugo)} version", hide=True, warn=True)
+        if result.ok and re.match(
+            rf"hugo v{re.escape(version)}(?:[-+ ]|$)", result.stdout
+        ):
+            break
+    else:
+        print(f"Installing Hugo v{version} in {os.path.dirname(local_hugo)}")
+        ctx.run(
+            f"go install github.com/gohugoio/hugo@v{quote(version)}",
+            env={"GOBIN": os.path.dirname(local_hugo)},
+        )
+        hugo = local_hugo
+
+    website = os.path.join(root, "website")
+    ctx.run(f"{quote(hugo)} server --source {quote(website)}", echo=True)
 
 
 @task(

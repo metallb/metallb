@@ -188,8 +188,16 @@ is, you can
 visit
 [https://v0.2--metallb.netlify.com](https://v0.2--metallb.netlify.com).
 
-When editing the website, you can preview your changes locally by
-installing [Hugo](https://gohugo.io/) and running `hugo server` from
+Run `inv preview-site` from the repository root to preview the documentation
+at `http://localhost:1313/`. The site reloads as you edit files in
+`website/`. Press Ctrl+C to stop the server.
+
+The task uses the [Hugo](https://gohugo.io/) version specified in
+`netlify.toml`. If that version is missing from your `PATH`, the task
+installs it in `build/bin/` with Go and reuses it on subsequent runs.
+The first build may take a few minutes.
+
+If you already have Hugo installed, you can also run `hugo server` from
 the `website` directory.
 
 ## Maintainers
