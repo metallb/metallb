@@ -22,7 +22,7 @@ For example, inspecting logs is required when:
 
 * Expose useful information to ease the debug
 
-A high level list of informations we want to retrieve is:
+A high level list of information we want to retrieve is:
 
 * configuration status (valid/invalid and reason)
 * number of used / available IPs per IPAddressPool
