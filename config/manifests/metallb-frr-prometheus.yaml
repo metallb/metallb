@@ -744,8 +744,12 @@ spec:
                   x-kubernetes-map-type: atomic
                 type: array
               password:
-                description: Authentication password for routers enforcing TCP MD5
-                  authenticated sessions
+                description: |-
+                  Authentication password for routers enforcing TCP MD5 authenticated sessions.
+                  The value is stored in cleartext in the BGPPeer and is readable by anyone
+                  who can read the resource.
+
+                  Deprecated: Use passwordSecret instead. This field will be removed in a future release.
                 type: string
               passwordSecret:
                 description: |-

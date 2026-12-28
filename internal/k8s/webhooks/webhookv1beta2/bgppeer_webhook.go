@@ -70,6 +70,7 @@ func (v *BGPPeerValidator) Handle(ctx context.Context, req admission.Request) ad
 			}
 		}
 	}
+	var warnings []string
 	switch req.Operation {
 	case v1.Create:
 		warning, err := validatePeerCreate(&peer)
@@ -77,20 +78,33 @@ func (v *BGPPeerValidator) Handle(ctx context.Context, req admission.Request) ad
 			return admission.Denied(err.Error())
 		}
 		if warning != "" {
-			return admission.Allowed("").WithWarnings(warning)
+			warnings = append(warnings, warning)
 		}
+		warnings = append(warnings, cleartextPasswordWarnings(&peer)...)
 	case v1.Update:
 		err := validatePeerUpdate(&peer, &oldPeer)
 		if err != nil {
 			return admission.Denied(err.Error())
 		}
+		warnings = append(warnings, cleartextPasswordWarnings(&peer)...)
 	case v1.Delete:
 		err := validatePeerDelete(&peer)
 		if err != nil {
 			return admission.Denied(err.Error())
 		}
 	}
-	return admission.Allowed("")
+	return admission.Allowed("").WithWarnings(warnings...)
+}
+
+const cleartextPasswordWarning = "password is deprecated: it is stored in cleartext in the BGPPeer, use passwordSecret instead"
+
+// cleartextPasswordWarnings returns the warning to send back when the peer sets
+// the deprecated cleartext password.
+func cleartextPasswordWarnings(bgpPeer *v1beta2.BGPPeer) []string {
+	if bgpPeer.Spec.Password == "" {
+		return nil
+	}
+	return []string{cleartextPasswordWarning}
 }
 
 // validatePeerCreate implements webhook.Validator so a webhook will be registered for BGPPeer.
