@@ -83,12 +83,19 @@ func (n *ndpClient) Unwatch(ip net.IP) error {
 	if err != nil {
 		return fmt.Errorf("looking up solicited node multicast group for %q: %s", ip, err)
 	}
-	n.solicitedNodeGroups[group.String()]--
-	if n.solicitedNodeGroups[group.String()] == 0 {
+	key := group.String()
+	count := n.solicitedNodeGroups[key]
+	if count <= 0 {
+		return nil
+	}
+	if count == 1 {
 		if err = n.conn.LeaveGroup(group); err != nil {
 			return fmt.Errorf("leaving solicited node multicast group for %q: %s", ip, err)
 		}
+		delete(n.solicitedNodeGroups, key)
+		return nil
 	}
+	n.solicitedNodeGroups[key] = count - 1
 	return nil
 }
 
