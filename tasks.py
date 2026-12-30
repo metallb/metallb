@@ -1206,11 +1206,16 @@ def preview_site(ctx):
     with open(os.path.join(root, "netlify.toml"), "rb") as config:
         version = tomllib.load(config)["build"]["environment"]["HUGO_VERSION"]
 
-    local_hugo = os.path.join(build_path, "bin", "hugo")
-    for hugo in (shutil.which("hugo"), local_hugo):
+    def quote_path(path):
+        # Invoke uses cmd.exe by default on Windows.
+        return f'"{path}"' if os.name == "nt" else quote(path)
+
+    hugo_name = "hugo.exe" if os.name == "nt" else "hugo"
+    local_hugo = os.path.join(build_path, "bin", hugo_name)
+    for hugo in (shutil.which(hugo_name), local_hugo):
         if not hugo or not os.access(hugo, os.X_OK):
             continue
-        result = ctx.run(f"{quote(hugo)} version", hide=True, warn=True)
+        result = ctx.run(f"{quote_path(hugo)} version", hide=True, warn=True)
         if result.ok and re.match(
             rf"hugo v{re.escape(version)}(?:[-+ ]|$)", result.stdout
         ):
@@ -1224,7 +1229,7 @@ def preview_site(ctx):
         hugo = local_hugo
 
     website = os.path.join(root, "website")
-    ctx.run(f"{quote(hugo)} server --source {quote(website)}", echo=True)
+    ctx.run(f"{quote_path(hugo)} server --source {quote_path(website)}", echo=True)
 
 
 @task(
