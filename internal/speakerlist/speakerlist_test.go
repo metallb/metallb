@@ -18,14 +18,16 @@ import (
 )
 
 type fakeMemberlist struct {
-	mu         sync.Mutex
-	members    map[string]*memberlist.Node
-	reachable  map[string]bool
-	joinCalls  [][]string
-	joinTimes  []time.Time
-	joinCh     chan []string
-	leaveCalls int
-	shutCalls  int
+	mu               sync.Mutex
+	members          map[string]*memberlist.Node
+	reachable        map[string]bool
+	joinWithoutAlive bool
+	joinCalls        [][]string
+	joinTimes        []time.Time
+	joinCh           chan []string
+	membersCh        chan int
+	leaveCalls       int
+	shutCalls        int
 }
 
 func newFakeMemberlist(initialMembers ...string) *fakeMemberlist {
@@ -33,6 +35,7 @@ func newFakeMemberlist(initialMembers ...string) *fakeMemberlist {
 		members:   make(map[string]*memberlist.Node),
 		reachable: make(map[string]bool),
 		joinCh:    make(chan []string, 64),
+		membersCh: make(chan int, 128),
 	}
 	for _, ip := range initialMembers {
 		fm.addMember(ip)
@@ -49,6 +52,10 @@ func (f *fakeMemberlist) Members() []*memberlist.Node {
 	for _, n := range f.members {
 		out = append(out, n)
 	}
+	select {
+	case f.membersCh <- len(out):
+	default:
+	}
 	return out
 }
 
@@ -61,7 +68,9 @@ func (f *fakeMemberlist) Join(existing []string) (int, error) {
 	joined := 0
 	for _, ip := range existing {
 		if f.reachable[ip] {
-			f.members[ip] = &memberlist.Node{Name: ip, Addr: net.ParseIP(ip)}
+			if !f.joinWithoutAlive {
+				f.members[ip] = &memberlist.Node{Name: ip, Addr: net.ParseIP(ip)}
+			}
 			joined++
 		}
 	}
@@ -77,6 +86,12 @@ func (f *fakeMemberlist) Join(existing []string) (int, error) {
 
 	// Matches hashicorp/memberlist.Join: returns nil error when at least one peer joins.
 	return joined, err
+}
+
+func (f *fakeMemberlist) setJoinWithoutAlive(suppress bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.joinWithoutAlive = suppress
 }
 
 func (f *fakeMemberlist) Leave(time.Duration) error {
@@ -368,9 +383,10 @@ func TestRejoinReturnsToSteadyStateWhenHealthy(t *testing.T) {
 	waitForJoin(t, fm.joinCh, time.Second)
 
 	// Peer reappears in memberlist directly (for example via another speaker's join).
-	// Allow any in-flight retry started before addMember to settle and return to steady state.
+	// Wait until joinMembers observes the restored membership before checking the quiet window.
+	drainIntCh(fm.membersCh)
 	fm.addMember("10.0.0.2")
-	time.Sleep(80 * time.Millisecond)
+	waitForMemberCount(t, fm.membersCh, 2)
 	drainJoins(fm.joinCh)
 	countBeforeQuiet := fm.joinCount()
 	select {
@@ -383,11 +399,43 @@ func TestRejoinReturnsToSteadyStateWhenHealthy(t *testing.T) {
 	}
 }
 
+func drainIntCh(ch chan int) {
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
+}
+
+func waitForMemberCount(t *testing.T, ch chan int, want int) {
+	t.Helper()
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case got := <-ch:
+			if got == want {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for Members() check with count %d", want)
+		}
+	}
+}
+
 func TestEmptySpeakerIPSkipped(t *testing.T) {
 	allIPs := []string{"10.0.0.1", ""}
 	fm := newFakeMemberlist("10.0.0.1")
 
 	sl := newTestSpeakerList(fm, nil, allIPs, 5*time.Second, 15*time.Millisecond, 40*time.Millisecond)
+
+	if !sl.mlJoin() {
+		t.Fatalf("expected mlJoin to succeed when only an empty pod IP is absent")
+	}
+	if got := fm.joinCount(); got != 0 {
+		t.Fatalf("expected 0 Join calls from synchronous mlJoin for empty pod IP, got %d", got)
+	}
 
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -400,7 +448,9 @@ func TestEmptySpeakerIPSkipped(t *testing.T) {
 		wg.Wait()
 	}()
 
+	drainIntCh(fm.membersCh)
 	sl.Rejoin()
+	waitForMemberCount(t, fm.membersCh, 1)
 	select {
 	case ips := <-fm.joinCh:
 		t.Fatalf("expected empty pod IP to be skipped, got join for %v", ips)
@@ -408,6 +458,46 @@ func TestEmptySpeakerIPSkipped(t *testing.T) {
 	}
 	if got := fm.joinCount(); got != 0 {
 		t.Fatalf("expected 0 Join calls for empty pod IP, got %d", got)
+	}
+}
+
+func TestJoinRetriesUntilPeerAppearsInMembers(t *testing.T) {
+	allIPs := []string{"10.0.0.1", "10.0.0.2"}
+	fm := newFakeMemberlist("10.0.0.1")
+	fm.setReachable("10.0.0.2", true)
+	fm.setJoinWithoutAlive(true)
+
+	sl := newTestSpeakerList(fm, nil, allIPs, 5*time.Second, 15*time.Millisecond, 50*time.Millisecond)
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		sl.joinMembers()
+	}()
+	defer func() {
+		close(sl.stopCh)
+		wg.Wait()
+	}()
+
+	// First Join succeeds at push-pull transport level, but peer is not yet alive in Members().
+	// joinMembers must stay in fast retry rather than sleeping for 5s.
+	sl.Rejoin()
+	waitForJoin(t, fm.joinCh, time.Second)
+	waitForJoin(t, fm.joinCh, time.Second)
+
+	// Once peer refutes and appears in Members(), backoff ends cleanly.
+	fm.setJoinWithoutAlive(false)
+	waitForMembers(t, fm, "10.0.0.2")
+	drainJoins(fm.joinCh)
+	countAfterConverge := fm.joinCount()
+	select {
+	case ips := <-fm.joinCh:
+		t.Fatalf("unexpected extra join after peer appeared in Members: %v", ips)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if got := fm.joinCount(); got != countAfterConverge {
+		t.Fatalf("join count grew from %d to %d after peer appeared in Members", countAfterConverge, got)
 	}
 }
 

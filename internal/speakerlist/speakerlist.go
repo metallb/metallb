@@ -399,6 +399,17 @@ func (sl *SpeakerList) mlJoin() bool {
 		return false
 	}
 
+	// Join counts completed push-pull exchanges, which can succeed while a
+	// peer marked dead locally has not yet refuted its incarnation. Keep
+	// retrying until every attempted IP appears in current membership.
+	members = sl.members()
+	for _, ip := range joinIPs {
+		if _, isMember := members[ip]; !isMember {
+			level.Debug(sl.l).Log("op", "memberDiscovery", "msg", "peer not yet in memberlist after join", "ip", ip)
+			return false
+		}
+	}
+
 	level.Info(sl.l).Log("op", "Member detection", "msg", "memberlist join successfully", "number of other nodes", nr)
 	return true
 }
