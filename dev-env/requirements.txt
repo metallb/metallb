@@ -4,3 +4,4 @@ semver
 PyYAML
 black>=26.1
 Jinja2
+tomli; python_version < "3.11"
