@@ -22,7 +22,7 @@ var (
 )
 
 const (
-	frrImageTag = "10.5.3"
+	frrImageTag = "10.5.5"
 )
 
 func TestMain(m *testing.M) {
