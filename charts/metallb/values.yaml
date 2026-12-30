@@ -344,7 +344,7 @@ speaker:
     enabled: false
     image:
       repository: quay.io/frrouting/frr
-      tag: 10.5.3
+      tag: 10.5.5
       pullPolicy:
     metricsPort: 9121
     resources: {}
