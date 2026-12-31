@@ -5308,3 +5308,30 @@ func TestSetL2AdvertisementsToPoolsPreferred(t *testing.T) {
 		})
 	}
 }
+
+func TestSetBGPAdvertisementsToPoolsDedup(t *testing.T) {
+	pools := []v1beta1.IPAddressPool{
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "pool-a", Labels: map[string]string{"shared": "true"}},
+			Spec:       v1beta1.IPAddressPoolSpec{Addresses: []string{"10.20.0.0/24"}},
+		},
+	}
+	advs := []v1beta1.BGPAdvertisement{
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "adv-a"},
+			Spec: v1beta1.BGPAdvertisementSpec{
+				IPAddressPools: []string{"pool-a"},
+				IPAddressPoolSelectors: []metav1.LabelSelector{
+					{MatchLabels: map[string]string{"shared": "true"}},
+				},
+			},
+		},
+	}
+	poolMap := map[string]*Pool{"pool-a": {Name: "pool-a"}}
+	if err := setBGPAdvertisementsToPools(pools, advs, nil, poolMap, map[string]community.BGPCommunity{}); err != nil {
+		t.Fatalf("setBGPAdvertisementsToPools: %v", err)
+	}
+	if got := len(poolMap["pool-a"].BGPAdvertisements); got != 1 {
+		t.Fatalf("pool-a reached by name and selector in one CR should attach the advertisement once, got %d", got)
+	}
+}
