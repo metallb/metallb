@@ -961,6 +961,38 @@ func TestParse(t *testing.T) {
 		},
 
 		{
+			desc: "invalid negative keepalive time",
+			crs: ClusterResources{
+				Peers: []v1beta2.BGPPeer{
+					{
+						Spec: v1beta2.BGPPeerSpec{
+							MyASN:         42,
+							ASN:           42,
+							Address:       "1.2.3.4",
+							HoldTime:      ptr.To(metav1.Duration{Duration: 90 * time.Second}),
+							KeepaliveTime: ptr.To(metav1.Duration{Duration: -5 * time.Second}),
+						},
+					},
+				},
+			},
+		},
+		{
+			desc: "invalid negative keepalive time with zero hold time",
+			crs: ClusterResources{
+				Peers: []v1beta2.BGPPeer{
+					{
+						Spec: v1beta2.BGPPeerSpec{
+							MyASN:         42,
+							ASN:           42,
+							Address:       "1.2.3.4",
+							HoldTime:      ptr.To(metav1.Duration{Duration: 0}),
+							KeepaliveTime: ptr.To(metav1.Duration{Duration: -5 * time.Second}),
+						},
+					},
+				},
+			},
+		},
+		{
 			desc: "invalid hold time (too short)",
 			crs: ClusterResources{
 				Peers: []v1beta2.BGPPeer{

@@ -984,6 +984,13 @@ func parseTimers(ht, ka *metav1.Duration) (*time.Duration, *time.Duration, error
 		keepaliveTime = &ka.Duration
 	}
 
+	if *keepaliveTime < 0 {
+		return nil, nil, fmt.Errorf("invalid keepaliveTime %q: must not be negative", ka)
+	}
+	if *holdTime < 0 {
+		return nil, nil, fmt.Errorf("invalid hold time %q: must not be negative", ht)
+	}
+
 	rounded := time.Duration(int(holdTime.Seconds())) * time.Second
 	if rounded != 0 && rounded < 3*time.Second {
 		return nil, nil, fmt.Errorf("invalid hold time %q: must be 0 or >=3s", ht)
