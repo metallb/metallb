@@ -765,7 +765,11 @@ func setBGPAdvertisementsToPools(ipPools []metallbv1beta1.IPAddressPool, bgpAdvs
 			}
 			continue
 		}
-		for _, poolName := range append(bgpAdv.Spec.IPAddressPools, ipPoolsSelected.UnsortedList()...) {
+		// The same CR can reach a pool through both ipAddressPools and a
+		// matching ipAddressPoolSelectors entry. Attach once so the speaker
+		// doesn't emit the advertisement twice for the pool's services.
+		allPools := sets.New(bgpAdv.Spec.IPAddressPools...).Insert(ipPoolsSelected.UnsortedList()...)
+		for poolName := range allPools {
 			if pool, ok := ipPoolMap[poolName]; ok {
 				err := validateBGPAdvPerPool(adv, pool)
 				if err != nil {
