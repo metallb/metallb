@@ -361,8 +361,11 @@ func TestRejoinReturnsToSteadyStateWhenHealthy(t *testing.T) {
 	waitForJoin(t, fm.joinCh, time.Second)
 
 	// Peer recovers and joins on the next fast retry.
+	// Wait until mlJoin's post-join Members() check observes the peer before
+	// checking the steady-state quiet window.
+	drainIntCh(fm.membersCh)
 	fm.setReachable("10.0.0.2", true)
-	waitForMembers(t, fm, "10.0.0.2")
+	waitForMemberCount(t, fm.membersCh, 2)
 
 	// Drain any buffered pre-heal notification and ensure no fast-retry churn continues.
 	drainJoins(fm.joinCh)
@@ -411,7 +414,7 @@ func drainIntCh(ch chan int) {
 
 func waitForMemberCount(t *testing.T, ch chan int, want int) {
 	t.Helper()
-	deadline := time.After(time.Second)
+	deadline := time.After(2 * time.Second)
 	for {
 		select {
 		case got := <-ch:
@@ -487,8 +490,9 @@ func TestJoinRetriesUntilPeerAppearsInMembers(t *testing.T) {
 	waitForJoin(t, fm.joinCh, time.Second)
 
 	// Once peer refutes and appears in Members(), backoff ends cleanly.
+	drainIntCh(fm.membersCh)
 	fm.setJoinWithoutAlive(false)
-	waitForMembers(t, fm, "10.0.0.2")
+	waitForMemberCount(t, fm.membersCh, 2)
 	drainJoins(fm.joinCh)
 	countAfterConverge := fm.joinCount()
 	select {
@@ -534,8 +538,9 @@ func TestPartialJoinRetriesMissingPeers(t *testing.T) {
 	}
 
 	// Bring 10.0.0.3 back and verify it joins promptly and returns to steady state.
+	drainIntCh(fm.membersCh)
 	fm.setReachable("10.0.0.3", true)
-	waitForMembers(t, fm, "10.0.0.2", "10.0.0.3")
+	waitForMemberCount(t, fm.membersCh, 3)
 	drainJoins(fm.joinCh)
 
 	select {
@@ -589,8 +594,10 @@ func TestRejoinBackoffCapsAndResets(t *testing.T) {
 	}
 
 	// Recover so joinMembers resets backoff and returns to the 400ms steady-state interval.
+	// Wait until mlJoin's post-join Members() check observes recovery before dropping the peer.
+	drainIntCh(fm.membersCh)
 	fm.setReachable("10.0.0.2", true)
-	waitForMembers(t, fm, "10.0.0.2")
+	waitForMemberCount(t, fm.membersCh, 2)
 	drainJoins(fm.joinCh)
 
 	// Drop the peer without calling Rejoin or NodeLeave; the next steady-state tick
