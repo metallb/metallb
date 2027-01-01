@@ -28,6 +28,43 @@ import (
 	"github.com/hashicorp/memberlist"
 )
 
+const (
+	defaultJoinInterval         = 1 * time.Minute
+	defaultRetryInitialInterval = 2 * time.Second
+	defaultRetryMaxInterval     = 15 * time.Second
+	retryBackoffFactor          = 2
+)
+
+type memberlistClient interface {
+	Members() []*memberlist.Node
+	Join(existing []string) (int, error)
+	Leave(timeout time.Duration) error
+	Shutdown() error
+}
+
+type joinBackoff struct {
+	initial time.Duration
+	max     time.Duration
+	next    time.Duration
+}
+
+func (b *joinBackoff) nextDelay() time.Duration {
+	if b.next <= 0 {
+		b.next = b.initial
+	}
+	delay := b.next
+	if b.next > b.max/retryBackoffFactor {
+		b.next = b.max
+	} else {
+		b.next *= retryBackoffFactor
+	}
+	return delay
+}
+
+func (b *joinBackoff) reset() {
+	b.next = b.initial
+}
+
 // SpeakerListInfo contains information about available speaker nodes.
 type SpeakerListInfo struct {
 	Nodes map[string]bool
@@ -40,14 +77,21 @@ type SpeakerList struct {
 	l         log.Logger
 	client    *k8s.Client
 	stopCh    chan struct{}
+	doneCh    chan struct{}
+	stopOnce  sync.Once
 	namespace string
 	labels    string
+
+	joinInterval         time.Duration
+	retryInitialInterval time.Duration
+	retryMaxInterval     time.Duration
 
 	disabled bool
 	// The following fields are nil when memberlist is disabled.
 	mlEventCh chan memberlist.NodeEvent
-	ml        *memberlist.Memberlist
+	ml        memberlistClient
 	mlJoinCh  chan struct{}
+	mlLeaveCh chan struct{}
 
 	mlMux        sync.Mutex // Mutex for mlSpeakerIPs.
 	mlSpeakerIPs []string   // Speaker pod IPs.
@@ -56,10 +100,14 @@ type SpeakerList struct {
 // New creates a new SpeakerList and returns a pointer to it.
 func New(logger log.Logger, nodeName, bindAddr, bindPort, secret, namespace, labels string, WANNetwork bool, stopCh chan struct{}) (*SpeakerList, error) {
 	sl := SpeakerList{
-		l:         logger,
-		stopCh:    stopCh,
-		namespace: namespace,
-		labels:    labels,
+		l:                    logger,
+		stopCh:               stopCh,
+		doneCh:               make(chan struct{}),
+		namespace:            namespace,
+		labels:               labels,
+		joinInterval:         defaultJoinInterval,
+		retryInitialInterval: defaultRetryInitialInterval,
+		retryMaxInterval:     defaultRetryMaxInterval,
 	}
 
 	if labels == "" || bindAddr == "" {
@@ -107,6 +155,7 @@ func New(logger log.Logger, nodeName, bindAddr, bindPort, secret, namespace, lab
 	// changes. A buffered channel is used to avoid blocking the main goroutine
 	// while waiting for the join operation to complete.
 	sl.mlJoinCh = make(chan struct{}, 1)
+	sl.mlLeaveCh = make(chan struct{}, 1)
 
 	// ChannelEventDelegate hints that it should not block, so make mlEventCh
 	// 'big'.
@@ -191,6 +240,8 @@ func (sl *SpeakerList) updateSpeakerIPs() {
 		select {
 		case <-sl.stopCh:
 			return
+		case <-sl.doneCh:
+			return
 		case <-time.After(5 * time.Minute):
 			// This blocks until the API server responds.
 			iplist, err := sl.mlSpeakers()
@@ -227,21 +278,78 @@ func (sl *SpeakerList) mlSpeakers() ([]string, error) {
 	return iplist, nil
 }
 
+func (sl *SpeakerList) joinIntervals() (join, retryInitial, retryMax time.Duration) {
+	join = sl.joinInterval
+	if join <= 0 {
+		join = defaultJoinInterval
+	}
+	retryInitial = sl.retryInitialInterval
+	if retryInitial <= 0 {
+		retryInitial = defaultRetryInitialInterval
+	}
+	retryMax = sl.retryMaxInterval
+	if retryMax <= 0 {
+		retryMax = defaultRetryMaxInterval
+	}
+	if retryMax < retryInitial {
+		retryMax = retryInitial
+	}
+	return join, retryInitial, retryMax
+}
+
 func (sl *SpeakerList) joinMembers() {
-	// Every one minute, try to rejoin.
-	// This joins nodes that leave the cluster for just a few seconds.
+	// Every one minute, try to rejoin in steady state. When known speaker IPs
+	// are missing from memberlist (for example after a peer leaves or a partial
+	// join), retry with bounded exponential backoff until all expected speakers
+	// are members again.
 	// Discovering new IPs (updated by sl.updateSpeakerIPs()) might take a while
 	// longer.
-	ticker := time.NewTicker(1 * time.Minute)
+	joinInterval, retryInitial, retryMax := sl.joinIntervals()
+	backoff := joinBackoff{
+		initial: retryInitial,
+		max:     retryMax,
+	}
+
+	retrying := false
+	nextFire := time.Now().Add(joinInterval)
+	timer := time.NewTimer(joinInterval)
+	defer timer.Stop()
+
+	schedule := func(d time.Duration) {
+		nextFire = time.Now().Add(d)
+		timer.Reset(d)
+	}
 
 	for {
 		select {
 		case <-sl.stopCh:
 			return
-		case <-ticker.C:
-			sl.mlJoin()
+		case <-sl.doneCh:
+			return
+		case <-timer.C:
+			if sl.mlJoin() {
+				retrying = false
+				backoff.reset()
+				schedule(joinInterval)
+			} else {
+				retrying = true
+				schedule(backoff.nextDelay())
+			}
 		case <-sl.mlJoinCh:
-			sl.mlJoin()
+			backoff.reset()
+			if sl.mlJoin() {
+				retrying = false
+				schedule(joinInterval)
+			} else {
+				retrying = true
+				schedule(backoff.nextDelay())
+			}
+		case <-sl.mlLeaveCh:
+			if !retrying || time.Until(nextFire) > backoff.initial {
+				backoff.reset()
+				retrying = true
+				schedule(backoff.nextDelay())
+			}
 		}
 	}
 }
@@ -259,33 +367,61 @@ func (sl *SpeakerList) members() map[string]struct{} {
 
 // mlJoin joins speaker pods that are not members of this cluster
 // to the cluster. It performs a memberlist.Join() with the IPs in
-// mlSpeakerIPs that are not members of the cluster.
-func (sl *SpeakerList) mlJoin() {
+// mlSpeakerIPs that are not members of the cluster. It returns true
+// when all known speaker IPs are joined and false if any join failed
+// or was partial.
+func (sl *SpeakerList) mlJoin() bool {
 	// IPs to be joined to the memberlist cluster.
 	var joinIPs []string
 
 	members := sl.members()
 
 	sl.mlMux.Lock()
-	defer sl.mlMux.Unlock()
-
 	for _, ip := range sl.mlSpeakerIPs {
+		if ip == "" {
+			continue
+		}
 		// If an IP is not a member of the cluster, add it to joinIPs.
 		if _, isMember := members[ip]; !isMember {
 			joinIPs = append(joinIPs, ip)
 		}
 	}
+	sl.mlMux.Unlock()
 
 	if len(joinIPs) == 0 {
 		// Not logging here to avoid spamming the logs.
-		return
+		return true
 	}
 
 	nr, err := sl.ml.Join(joinIPs)
 	if err != nil || nr != len(joinIPs) {
 		level.Error(sl.l).Log("op", "memberDiscovery", "msg", "partial join", "joined", nr, "expected", len(joinIPs), "error", err)
-	} else {
-		level.Info(sl.l).Log("op", "Member detection", "msg", "memberlist join successfully", "number of other nodes", nr)
+		return false
+	}
+
+	// Join counts completed push-pull exchanges, which can succeed while a
+	// peer marked dead locally has not yet refuted its incarnation. Keep
+	// retrying until every attempted IP appears in current membership.
+	members = sl.members()
+	for _, ip := range joinIPs {
+		if _, isMember := members[ip]; !isMember {
+			level.Debug(sl.l).Log("op", "memberDiscovery", "msg", "peer not yet in memberlist after join", "ip", ip)
+			return false
+		}
+	}
+
+	level.Info(sl.l).Log("op", "Member detection", "msg", "memberlist join successfully", "number of other nodes", nr)
+	return true
+}
+
+func (sl *SpeakerList) notifyNodeLeave() {
+	if sl.mlLeaveCh == nil {
+		return
+	}
+
+	select {
+	case sl.mlLeaveCh <- struct{}{}:
+	default:
 	}
 }
 
@@ -330,11 +466,17 @@ func (sl *SpeakerList) Stop() {
 		return
 	}
 
-	level.Info(sl.l).Log("op", "shutdown", "msg", "leaving memberlist cluster")
-	err := sl.ml.Leave(time.Second)
-	level.Info(sl.l).Log("op", "shutdown", "msg", "left memberlist cluster", "error", err)
-	err = sl.ml.Shutdown()
-	level.Info(sl.l).Log("op", "shutdown", "msg", "memberlist shutdown", "error", err)
+	sl.stopOnce.Do(func() {
+		if sl.doneCh != nil {
+			close(sl.doneCh)
+		}
+
+		level.Info(sl.l).Log("op", "shutdown", "msg", "leaving memberlist cluster")
+		err := sl.ml.Leave(time.Second)
+		level.Info(sl.l).Log("op", "shutdown", "msg", "left memberlist cluster", "error", err)
+		err = sl.ml.Shutdown()
+		level.Info(sl.l).Log("op", "shutdown", "msg", "memberlist shutdown", "error", err)
+	})
 }
 
 func event2String(e memberlist.NodeEventType) string {
@@ -346,8 +488,15 @@ func (sl *SpeakerList) memberlistWatchEvents() {
 		select {
 		case e := <-sl.mlEventCh:
 			level.Info(sl.l).Log("msg", "node event - forcing sync", "node addr", e.Node.Addr, "node name", e.Node.Name, "node event", event2String(e.Event))
-			sl.client.ForceSync()
+			if sl.client != nil && sl.client.ForceSync != nil {
+				sl.client.ForceSync()
+			}
+			if e.Event == memberlist.NodeLeave {
+				sl.notifyNodeLeave()
+			}
 		case <-sl.stopCh:
+			return
+		case <-sl.doneCh:
 			return
 		}
 	}
