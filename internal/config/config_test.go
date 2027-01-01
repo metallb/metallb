@@ -1497,6 +1497,50 @@ func TestParse(t *testing.T) {
 			},
 		},
 		{
+			desc: "bad aggregation length (negative)",
+			crs: ClusterResources{
+				Pools: []v1beta1.IPAddressPool{
+					{
+						ObjectMeta: metav1.ObjectMeta{Name: "pool1"},
+						Spec: v1beta1.IPAddressPoolSpec{
+							Addresses: []string{
+								"10.20.30.0/24",
+							},
+						},
+					},
+				},
+				BGPAdvs: []v1beta1.BGPAdvertisement{
+					{
+						Spec: v1beta1.BGPAdvertisementSpec{
+							AggregationLength: ptr.To[int32](-1),
+						},
+					},
+				},
+			},
+		},
+		{
+			desc: "bad aggregation length v6 (negative)",
+			crs: ClusterResources{
+				Pools: []v1beta1.IPAddressPool{
+					{
+						ObjectMeta: metav1.ObjectMeta{Name: "pool1"},
+						Spec: v1beta1.IPAddressPoolSpec{
+							Addresses: []string{
+								"10.20.30.0/24",
+							},
+						},
+					},
+				},
+				BGPAdvs: []v1beta1.BGPAdvertisement{
+					{
+						Spec: v1beta1.BGPAdvertisementSpec{
+							AggregationLengthV6: ptr.To[int32](-1),
+						},
+					},
+				},
+			},
+		},
+		{
 			desc: "bad aggregation length (incompatible with CIDR)",
 			crs: ClusterResources{
 				Pools: []v1beta1.IPAddressPool{

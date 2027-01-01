@@ -70,6 +70,7 @@ spec:
                   “roll up” the /128s into a larger prefix. Defaults to 128. Works
                   for IPv6 addresses.
                 format: int32
+                minimum: 1
                 type: integer
               asPathPrepend:
                 description: |-

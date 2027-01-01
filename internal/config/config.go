@@ -903,12 +903,12 @@ func bgpAdvertisementFromCR(crdAd metallbv1beta1.BGPAdvertisement, communities m
 	if crdAd.Spec.AggregationLength != nil {
 		ad.AggregationLength = int(*crdAd.Spec.AggregationLength) // TODO CRD cast
 	}
-	if ad.AggregationLength > 32 {
+	if ad.AggregationLength < 1 || ad.AggregationLength > 32 {
 		return nil, fmt.Errorf("invalid aggregation length %d for IPv4", ad.AggregationLength)
 	}
 	if crdAd.Spec.AggregationLengthV6 != nil {
 		ad.AggregationLengthV6 = int(*crdAd.Spec.AggregationLengthV6) // TODO CRD cast
-		if ad.AggregationLengthV6 > 128 {
+		if ad.AggregationLengthV6 < 1 || ad.AggregationLengthV6 > 128 {
 			return nil, fmt.Errorf("invalid aggregation length %d for IPv6", ad.AggregationLengthV6)
 		}
 	}
