@@ -233,6 +233,7 @@ func (sl *SpeakerList) joinMembers() {
 	// Discovering new IPs (updated by sl.updateSpeakerIPs()) might take a while
 	// longer.
 	ticker := time.NewTicker(1 * time.Minute)
+	defer ticker.Stop()
 
 	for {
 		select {
